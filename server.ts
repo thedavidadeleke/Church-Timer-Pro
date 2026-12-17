@@ -6,7 +6,11 @@ import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { TimerAction, TimerState } from './src/types/timer.ts';
-import { applyTimerAction, createInitialTimerState } from './src/utils/timerLogic.ts';
+import {
+  applyTimerAction,
+  createInitialTimerState,
+  normalizeLegacyChurchSettings,
+} from './src/utils/timerLogic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -168,6 +172,7 @@ export async function startServer(options: StartServerOptions = {}) {
           if (!room.hasClientMutations && Array.isArray(msg.state.events)) {
             room.state = {
               ...msg.state,
+              settings: normalizeLegacyChurchSettings(msg.state.settings),
               sessionId,
               updatedAtMs: Date.now(),
             };

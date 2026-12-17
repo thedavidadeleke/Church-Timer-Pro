@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { TimerAction, TimerState } from '../types/timer';
 import {
-  DEFAULT_SETTINGS,
   applyTimerAction,
   computeTimerReadout,
   createInitialTimerState,
+  normalizeLegacyChurchSettings,
 } from '../utils/timerLogic';
 
 export type ClientRole = 'console' | 'stage' | 'remote';
@@ -24,12 +24,10 @@ function loadPersistedState(sessionId: string): TimerState | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as TimerState;
     if (!parsed || !Array.isArray(parsed.events) || !parsed.settings) return null;
+
     return {
       ...parsed,
-      settings: {
-        ...DEFAULT_SETTINGS,
-        ...parsed.settings,
-      },
+      settings: normalizeLegacyChurchSettings(parsed.settings),
     };
   } catch {
     return null;
@@ -95,8 +93,12 @@ export function useTimerSync(sessionId: string, role: ClientRole) {
     channel.onmessage = (event: MessageEvent) => {
       const msg = event.data as { type?: string; state?: TimerState };
       if (msg?.type === 'LOCAL_STATE_SYNC' && msg.state) {
+        const normalizedState: TimerState = {
+          ...msg.state,
+          settings: normalizeLegacyChurchSettings(msg.state.settings),
+        };
         setState((prev) =>
-          msg.state && msg.state.updatedAtMs >= prev.updatedAtMs ? msg.state : prev,
+          normalizedState.updatedAtMs >= prev.updatedAtMs ? normalizedState : prev,
         );
       }
     };
@@ -136,7 +138,10 @@ export function useTimerSync(sessionId: string, role: ClientRole) {
             presence?: PresenceInfo;
           };
           if (msg.type === 'STATE_SYNC' && msg.state) {
-            setState(msg.state);
+            setState({
+              ...msg.state,
+              settings: normalizeLegacyChurchSettings(msg.state.settings),
+            });
             if (msg.presence) setPresence(msg.presence);
           }
         } catch {

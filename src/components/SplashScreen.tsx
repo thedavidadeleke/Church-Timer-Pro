@@ -103,7 +103,7 @@ export const SplashScreen: React.FC<SplashScreenProps> = ({
               )}
 
               <h2 className="font-display text-4xl sm:text-6xl font-bold tracking-tight text-white text-balance">
-                {churchName || 'Grace Fellowship'}
+                {churchName || 'Living Impact Christian Centre'}
               </h2>
             </div>
           )}

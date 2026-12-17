@@ -10,7 +10,7 @@ interface ImportProgramModalProps {
 }
 
 const SAMPLE_JSON = `{
-  "churchName": "Grace Fellowship",
+  "churchName": "Living Impact Christian Centre",
   "events": [
     { "title": "Opening Prayer", "duration": "5:00", "speaker": "Elder Mark" },
     { "title": "Praise & Worship", "duration": "18:00", "speaker": "Worship Team" },

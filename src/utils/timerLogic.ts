@@ -8,9 +8,12 @@ import type {
   TimerState,
 } from '../types/timer';
 
+export const DEFAULT_CHURCH_NAME = 'Living Impact Christian Centre';
+export const DEFAULT_CHURCH_LOGO_URL = '/assets/aistudio/LICC_LOGO_2ec7370d.png';
+
 export const DEFAULT_SETTINGS: TimerSettings = {
-  churchName: 'Grace Fellowship',
-  churchLogoDataUrl: null,
+  churchName: DEFAULT_CHURCH_NAME,
+  churchLogoDataUrl: DEFAULT_CHURCH_LOGO_URL,
   timeFormat: '12h-sec',
   dateFormat: 'full',
   stageTheme: 'light',
@@ -23,6 +26,22 @@ export const DEFAULT_SETTINGS: TimerSettings = {
   thankYouSubtitle: 'We are grateful you worshipped with us today. Have a blessed week.',
   showSplashOnLaunch: true,
 };
+
+export function normalizeLegacyChurchSettings(
+  settings: Partial<TimerSettings> | undefined,
+): TimerSettings {
+  const merged: TimerSettings = {
+    ...DEFAULT_SETTINGS,
+    ...(settings || {}),
+  };
+  if (merged.churchName === 'Grace Fellowship') {
+    merged.churchName = DEFAULT_CHURCH_NAME;
+    if (!settings?.churchLogoDataUrl) {
+      merged.churchLogoDataUrl = DEFAULT_CHURCH_LOGO_URL;
+    }
+  }
+  return merged;
+}
 
 export const SAMPLE_EVENTS: ProgramEvent[] = [
   {

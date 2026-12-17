@@ -214,6 +214,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   type="text"
                   value={settings.churchName}
                   onChange={(e) => onUpdateSettings({ churchName: e.target.value })}
+                  placeholder="Living Impact Christian Centre"
                   className="px-3 py-2 rounded-xl border border-[var(--ctp-border)] bg-[var(--ctp-input-bg)] text-sm text-[var(--ctp-text)] focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
                 <label className="mt-2 inline-flex items-center gap-2 text-xs text-[var(--ctp-text-muted)] cursor-pointer">
