@@ -1,0 +1,6 @@
+{
+  "name": "Church Timer Pro",
+  "description": "Precision pulpit countdown timer, multi-format order of service manager, external stage display, and live phone remote control for churches.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

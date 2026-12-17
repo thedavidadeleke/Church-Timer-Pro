@@ -1,0 +1,42 @@
+{
+  "appId": "com.thedavidadeleke.churchtimerpro",
+  "productName": "Church Timer Pro",
+  "copyright": "Copyright © 2026 David A. Adeleke",
+  "directories": {
+    "output": "release",
+    "buildResources": "build"
+  },
+  "files": [
+    "dist/**/*",
+    "dist-server/**/*",
+    "electron/**/*",
+    "build/icon.png",
+    "package.json"
+  ],
+  "mac": {
+    "category": "public.app-category.utilities",
+    "icon": "build/icon.png",
+    "target": [
+      {
+        "target": "dmg",
+        "arch": ["universal"]
+      }
+    ]
+  },
+  "dmg": {
+    "title": "Church Timer Pro"
+  },
+  "win": {
+    "icon": "build/icon.png",
+    "target": [
+      {
+        "target": "nsis",
+        "arch": ["x64"]
+      }
+    ]
+  },
+  "nsis": {
+    "oneClick": false,
+    "allowToChangeInstallationDirectory": true
+  }
+}
