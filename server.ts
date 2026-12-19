@@ -103,6 +103,150 @@ function getLocalLanIpv4(): string | null {
   );
 }
 
+interface FeedbackRecord {
+  id: string;
+  category: 'issue' | 'feature' | 'general';
+  message: string;
+  reporterName?: string;
+  screenshotDataUrl?: string | null;
+  appContext?: string;
+  createdAtIso: string;
+  deliveryStatus?: 'emailed' | 'github' | 'activation_pending' | 'local';
+  deliveryDetail?: string;
+  githubIssueUrl?: string;
+}
+
+function getFeedbackLogPath(): string {
+  const baseDir = process.env.CHURCH_TIMER_DATA_DIR || path.resolve(process.cwd(), 'data');
+  return path.join(baseDir, 'feedback-log.json');
+}
+
+function readFeedbackEntries(): FeedbackRecord[] {
+  try {
+    const filePath = getFeedbackLogPath();
+    if (!fs.existsSync(filePath)) return [];
+    const parsed = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    return Array.isArray(parsed) ? (parsed as FeedbackRecord[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeFeedbackEntries(entries: FeedbackRecord[]) {
+  const filePath = getFeedbackLogPath();
+  fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  fs.writeFileSync(filePath, JSON.stringify(entries.slice(0, 100), null, 2), 'utf8');
+}
+
+async function tryForwardFeedbackToServerIntegrations(entry: FeedbackRecord): Promise<{
+  deliveryStatus?: FeedbackRecord['deliveryStatus'];
+  deliveryDetail?: string;
+  githubIssueUrl?: string;
+}> {
+  const githubToken = process.env.GITHUB_TOKEN?.trim();
+  const githubRepo = (process.env.GITHUB_REPO || 'thedavidadeleke/Church-Timer-Pro').trim();
+  const resendKey = process.env.RESEND_API_KEY?.trim();
+  const toEmail = (process.env.FEEDBACK_TO_EMAIL || 'thedavidadeleke@gmail.com').trim();
+
+  if (githubToken && githubRepo.includes('/')) {
+    try {
+      const categoryLabel =
+        entry.category === 'issue'
+          ? 'Bug / Issue'
+          : entry.category === 'feature'
+            ? 'Feature Request'
+            : 'Feedback';
+      const title = `[${categoryLabel}] ${entry.message.split('\n')[0].slice(0, 72)}`;
+      const bodyParts = [
+        `**Category:** ${categoryLabel}`,
+        entry.reporterName ? `**Reporter:** ${entry.reporterName}` : null,
+        entry.appContext ? `**Context:** ${entry.appContext}` : null,
+        `**Logged At:** ${entry.createdAtIso}`,
+        '',
+        '### Details',
+        entry.message,
+      ].filter((part): part is string => part !== null);
+
+      const ghRes = await fetch(`https://api.github.com/repos/${githubRepo}/issues`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${githubToken}`,
+          Accept: 'application/vnd.github+json',
+          'Content-Type': 'application/json',
+          'User-Agent': 'Church-Timer-Pro',
+        },
+        body: JSON.stringify({
+          title,
+          body: bodyParts.join('\n'),
+          labels: [entry.category === 'issue' ? 'bug' : 'feedback'],
+        }),
+      });
+
+      if (ghRes.ok) {
+        const ghJson = (await ghRes.json()) as { html_url?: string };
+        return {
+          deliveryStatus: 'github',
+          deliveryDetail: `Created GitHub Issue in ${githubRepo}`,
+          githubIssueUrl: ghJson.html_url,
+        };
+      }
+    } catch {
+      // Fall through to Resend / FormSubmit
+    }
+  }
+
+  if (resendKey && toEmail) {
+    try {
+      const attachments: { filename: string; content: string }[] = [];
+      if (entry.screenshotDataUrl) {
+        const match = /^data:image\/([a-zA-Z0-9+]+);base64,(.+)$/.exec(entry.screenshotDataUrl);
+        if (match) {
+          const ext = match[1].replace('jpeg', 'jpg');
+          attachments.push({
+            filename: `${entry.id}.${ext}`,
+            content: match[2],
+          });
+        }
+      }
+
+      const emailRes = await fetch('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${resendKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          from: 'Church Timer Pro <onboarding@resend.dev>',
+          to: [toEmail],
+          subject: `[Church Timer Pro ${entry.category}] ${entry.message.slice(0, 60)}`,
+          text: [
+            `Category: ${entry.category}`,
+            entry.reporterName ? `From: ${entry.reporterName}` : null,
+            entry.appContext ? `Context: ${entry.appContext}` : null,
+            `Time: ${entry.createdAtIso}`,
+            '',
+            entry.message,
+          ]
+            .filter(Boolean)
+            .join('\n'),
+          ...(attachments.length > 0 ? { attachments } : {}),
+        }),
+      });
+
+      if (emailRes.ok) {
+        return {
+          deliveryStatus: 'emailed',
+          deliveryDetail: `Emailed directly to ${toEmail}`,
+        };
+      }
+    } catch {
+      // Fall through
+    }
+  }
+
+  return {};
+}
+
 export interface StartServerOptions {
   port?: number;
   distDir?: string;
@@ -111,7 +255,7 @@ export interface StartServerOptions {
 
 export async function startServer(options: StartServerOptions = {}) {
   const app = express();
-  app.use(express.json({ limit: '4mb' }));
+  app.use(express.json({ limit: '12mb' }));
 
   const server = http.createServer(app);
   const wss = new WebSocketServer({ server, path: '/ws' });
@@ -139,6 +283,109 @@ export async function startServer(options: StartServerOptions = {}) {
       state: room.state,
       presence: getPresenceSummary(room),
     });
+  });
+
+  app.get('/api/feedback', (_req, res) => {
+    res.json({ entries: readFeedbackEntries() });
+  });
+
+  app.post('/api/feedback', async (req, res) => {
+    const body = (req.body || {}) as {
+      category?: unknown;
+      message?: unknown;
+      reporterName?: unknown;
+      screenshotDataUrl?: unknown;
+      appContext?: unknown;
+    };
+
+    const rawCategory = body.category;
+    const category: FeedbackRecord['category'] =
+      rawCategory === 'issue' || rawCategory === 'feature' || rawCategory === 'general'
+        ? rawCategory
+        : 'issue';
+
+    const message = typeof body.message === 'string' ? body.message.trim().slice(0, 4000) : '';
+    if (!message) {
+      res.status(400).json({ error: 'Feedback message is required.' });
+      return;
+    }
+
+    const reporterName =
+      typeof body.reporterName === 'string' && body.reporterName.trim()
+        ? body.reporterName.trim().slice(0, 120)
+        : undefined;
+
+    const appContext =
+      typeof body.appContext === 'string' && body.appContext.trim()
+        ? body.appContext.trim().slice(0, 300)
+        : undefined;
+
+    const rawShot = body.screenshotDataUrl;
+    const screenshotDataUrl =
+      typeof rawShot === 'string' &&
+      rawShot.startsWith('data:image/') &&
+      rawShot.length <= 8_000_000
+        ? rawShot
+        : null;
+
+    const baseEntry: FeedbackRecord = {
+      id: `fb-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      category,
+      message,
+      ...(reporterName ? { reporterName } : {}),
+      ...(screenshotDataUrl ? { screenshotDataUrl } : {}),
+      ...(appContext ? { appContext } : {}),
+      createdAtIso: new Date().toISOString(),
+      deliveryStatus: 'local',
+    };
+
+    const forwarded = await tryForwardFeedbackToServerIntegrations(baseEntry);
+    const entry: FeedbackRecord = {
+      ...baseEntry,
+      ...forwarded,
+    };
+
+    const existing = readFeedbackEntries();
+    const updated = [entry, ...existing];
+    writeFeedbackEntries(updated);
+
+    res.status(201).json({ entry });
+  });
+
+  app.patch('/api/feedback/:id', (req, res) => {
+    const targetId = req.params.id;
+    const body = (req.body || {}) as {
+      deliveryStatus?: unknown;
+      deliveryDetail?: unknown;
+    };
+    const existing = readFeedbackEntries();
+    const updated = existing.map((item) => {
+      if (item.id !== targetId) return item;
+      const nextStatus =
+        body.deliveryStatus === 'emailed' ||
+        body.deliveryStatus === 'github' ||
+        body.deliveryStatus === 'activation_pending' ||
+        body.deliveryStatus === 'local'
+          ? body.deliveryStatus
+          : item.deliveryStatus;
+      const nextDetail =
+        typeof body.deliveryDetail === 'string' ? body.deliveryDetail.slice(0, 240) : item.deliveryDetail;
+      return {
+        ...item,
+        deliveryStatus: nextStatus,
+        deliveryDetail: nextDetail,
+      };
+    });
+    writeFeedbackEntries(updated);
+    res.json({ ok: true });
+  });
+
+  app.delete('/api/feedback/:id', (req, res) => {
+    const targetId = req.params.id;
+    const existing = readFeedbackEntries();
+    const updated = existing.filter((item) => item.id !== targetId);
+    writeFeedbackEntries(updated);
+    res.json({ ok: true });
   });
 
   wss.on('connection', (ws, req) => {

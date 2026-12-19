@@ -82,7 +82,11 @@ function attachWindowNavigationHandlers(win) {
         return { action: 'deny' };
       }
 
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+      if (
+        parsed.protocol === 'https:' ||
+        parsed.protocol === 'http:' ||
+        parsed.protocol === 'mailto:'
+      ) {
         void shell.openExternal(url);
       }
     } catch {
@@ -116,6 +120,7 @@ function createMainWindow() {
 }
 
 app.whenReady().then(async () => {
+  process.env.CHURCH_TIMER_DATA_DIR = app.getPath('userData');
   await bootBackendServer();
   createMainWindow();
 

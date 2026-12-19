@@ -11,6 +11,7 @@ import {
   EyeOff,
   ExternalLink,
   Flag,
+  GripVertical,
   Heart,
   Maximize2,
   Moon,
@@ -82,6 +83,10 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
   const [editTitle, setEditTitle] = useState('');
   const [editDuration, setEditDuration] = useState('');
   const [editSpeaker, setEditSpeaker] = useState('');
+
+  // Drag-and-drop reorder state
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   // Phone QR & Copy feedback
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
@@ -958,15 +963,70 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
                   );
                 }
 
+                const isDragging = draggedIndex === idx;
+                const isDropTarget =
+                  dragOverIndex === idx && draggedIndex !== null && draggedIndex !== idx;
+                const dropIndicatorClass = isDropTarget
+                  ? draggedIndex > idx
+                    ? 'border-t-2 border-t-[var(--ctp-accent)] bg-[var(--ctp-accent-soft)]/50'
+                    : 'border-b-2 border-b-[var(--ctp-accent)] bg-[var(--ctp-accent-soft)]/50'
+                  : '';
+
                 return (
                   <li
                     key={evt.id}
-                    className={`flex items-center justify-between gap-3 px-3.5 py-3 transition-colors ${
-                      isActive
-                        ? 'bg-[var(--ctp-accent-soft)]'
-                        : 'bg-[var(--ctp-surface)] hover:bg-[var(--ctp-surface-hover)]'
+                    draggable
+                    data-testid={`service-event-row-${idx}`}
+                    data-event-id={evt.id}
+                    onDragStart={(e) => {
+                      setDraggedIndex(idx);
+                      e.dataTransfer.effectAllowed = 'move';
+                      e.dataTransfer.setData('text/plain', String(idx));
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverIndex !== idx) {
+                        setDragOverIndex(idx);
+                      }
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setDragOverIndex((prev) => (prev === idx ? null : prev));
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const fromRaw = e.dataTransfer.getData('text/plain');
+                      const fromIndex =
+                        draggedIndex !== null ? draggedIndex : Number.parseInt(fromRaw, 10);
+                      if (!Number.isNaN(fromIndex) && fromIndex !== idx) {
+                        dispatch({ type: 'REORDER_EVENT', fromIndex, toIndex: idx });
+                      }
+                      setDraggedIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    onDragEnd={() => {
+                      setDraggedIndex(null);
+                      setDragOverIndex(null);
+                    }}
+                    className={`flex items-center justify-between gap-2 px-3 py-3 transition-colors select-none ${
+                      isDragging ? 'opacity-45' : ''
+                    } ${dropIndicatorClass} ${
+                      !isDropTarget
+                        ? isActive
+                          ? 'bg-[var(--ctp-accent-soft)]'
+                          : 'bg-[var(--ctp-surface)] hover:bg-[var(--ctp-surface-hover)]'
+                        : ''
                     }`}
                   >
+                    <span
+                      title="Drag to reorder"
+                      aria-hidden="true"
+                      className="text-[var(--ctp-text-muted)] hover:text-[var(--ctp-text)] cursor-grab active:cursor-grabbing p-0.5 shrink-0"
+                    >
+                      <GripVertical className="w-4 h-4" />
+                    </span>
                     <button
                       type="button"
                       onClick={() => dispatch({ type: 'SELECT_EVENT', index: idx })}
@@ -1053,8 +1113,8 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
       </main>
 
       {/* Quiet Attribution Footer */}
-      <footer className="border-t border-[var(--ctp-border)] bg-[var(--ctp-surface)] px-6 py-3.5 text-xs text-[var(--ctp-text-muted)]">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2">
+      <footer className="border-t border-[var(--ctp-border)] bg-[var(--ctp-surface)] px-6 pt-3.5 pb-16 sm:pb-3.5 text-xs text-[var(--ctp-text-muted)]">
+        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2 sm:pr-36">
           <span>Church Timer Pro</span>
           <span>
             Built by David A. Adeleke ·{' '}

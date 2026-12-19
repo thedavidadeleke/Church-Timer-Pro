@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { FeedbackWidget } from './components/FeedbackWidget';
 import { ImportProgramModal } from './components/ImportProgramModal';
 import { OperatorConsole } from './components/OperatorConsole';
 import { PhoneRemote } from './components/PhoneRemote';
@@ -135,18 +136,25 @@ export default function App() {
           onEnter={() => setShowSplash(false)}
         />
       ) : (
-        <OperatorConsole
-          state={state}
-          readout={readout}
-          nowMs={nowMs}
-          wsConnected={wsConnected}
-          presence={presence}
-          dispatch={dispatch}
-          onEnterStageView={() => setInAppStageView(true)}
-          onOpenImport={() => setIsImportOpen(true)}
-          onOpenSettings={() => setIsSettingsOpen(true)}
-          onChangeSessionId={handleChangeSessionId}
-        />
+        <>
+          <OperatorConsole
+            state={state}
+            readout={readout}
+            nowMs={nowMs}
+            wsConnected={wsConnected}
+            presence={presence}
+            dispatch={dispatch}
+            onEnterStageView={() => setInAppStageView(true)}
+            onOpenImport={() => setIsImportOpen(true)}
+            onOpenSettings={() => setIsSettingsOpen(true)}
+            onChangeSessionId={handleChangeSessionId}
+          />
+          <FeedbackWidget
+            sessionId={sessionId}
+            consoleTheme={consoleTheme}
+            stageTheme={state.settings.stageTheme}
+          />
+        </>
       )}
 
       <ImportProgramModal

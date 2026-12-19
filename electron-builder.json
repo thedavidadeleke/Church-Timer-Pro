@@ -11,11 +11,13 @@
     "dist-server/**/*",
     "electron/**/*",
     "build/icon.png",
-    "package.json"
+    "package.json",
+    "!node_modules/{@rolldown,rolldown,lightningcss,vite,@vitejs,@tailwindcss}/**/*"
   ],
   "mac": {
     "category": "public.app-category.utilities",
     "icon": "build/icon.png",
+    "identity": null,
     "target": [
       {
         "target": "dmg",
