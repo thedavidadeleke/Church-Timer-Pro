@@ -6,8 +6,10 @@ on:
       macos_runner:
         description: 'macOS runner pool (switch if a pool is busy)'
         type: choice
-        default: 'macos-15-intel'
+        default: 'macos-26'
         options:
+          - macos-26
+          - macos-26-intel
           - macos-15-intel
           - macos-15
           - macos-latest
@@ -20,7 +22,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ inputs.macos_runner || 'macos-15-intel' }}
+          - os: ${{ inputs.macos_runner || 'macos-26' }}
             platform: mac
             artifact_name: Church-Timer-Pro-macOS-DMG
           - os: windows-latest
