@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FeedbackWidget } from './components/FeedbackWidget';
 import { ImportProgramModal } from './components/ImportProgramModal';
 import { OperatorConsole } from './components/OperatorConsole';
 import { PhoneRemote } from './components/PhoneRemote';
+import { ServiceReportModal } from './components/ServiceReportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SplashScreen } from './components/SplashScreen';
 import { StageDisplay } from './components/StageDisplay';
@@ -53,7 +54,16 @@ export default function App() {
       state.settings.showSplashOnLaunch,
   );
   const [isImportOpen, setIsImportOpen] = useState(false);
+  const [isReportOpen, setIsReportOpen] = useState(false);
   const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const prevFinishedRef = useRef<boolean>(state.isFinished);
+
+  useEffect(() => {
+    if (initial.role === 'console' && !prevFinishedRef.current && state.isFinished) {
+      setIsReportOpen(true);
+    }
+    prevFinishedRef.current = state.isFinished;
+  }, [initial.role, state.isFinished]);
 
   const consoleTheme = state.settings.consoleTheme || 'light';
   const timerFont = state.settings.timerFont || 'jetbrains';
@@ -146,6 +156,7 @@ export default function App() {
             dispatch={dispatch}
             onEnterStageView={() => setInAppStageView(true)}
             onOpenImport={() => setIsImportOpen(true)}
+            onOpenReport={() => setIsReportOpen(true)}
             onOpenSettings={() => setIsSettingsOpen(true)}
             onChangeSessionId={handleChangeSessionId}
           />
@@ -170,6 +181,13 @@ export default function App() {
             dispatch({ type: 'UPDATE_SETTINGS', patch: { churchName } });
           }
         }}
+      />
+
+      <ServiceReportModal
+        isOpen={isReportOpen}
+        state={state}
+        nowMs={nowMs}
+        onClose={() => setIsReportOpen(false)}
       />
 
       <SettingsModal

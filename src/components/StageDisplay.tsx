@@ -78,7 +78,7 @@ export const StageDisplay: React.FC<StageDisplayProps> = ({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 text-white text-xs font-medium hover:bg-white/20 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Console</span>
+                <span>Dashboard</span>
               </button>
             )}
           </div>
@@ -107,34 +107,45 @@ export const StageDisplay: React.FC<StageDisplayProps> = ({
         isFinished ? 'finished' : readout.isOvertime ? 'overtime' : state.startedAtMs ? 'running' : 'paused'
       }
     >
-      {/* Top Row: Top-Left Time, Center Church Logo / Event, Top-Right Date */}
-      <header className="relative z-10 flex items-start justify-between gap-4 w-full">
+      {/* Top Row: Top-Left Time, Center Church Logo / Name, Top-Right Date */}
+      <header
+        className={`relative z-10 flex items-center justify-between w-full ${
+          compact ? 'gap-2' : 'gap-4 lg:gap-6'
+        }`}
+      >
         {/* Top-Left Corner: Live Current Time */}
         <div
-          className={`font-timer font-semibold tracking-tight shrink-0 ${
-            compact ? 'text-xs sm:text-sm' : 'text-xl sm:text-3xl lg:text-4xl'
+          className={`font-timer font-semibold tracking-tight whitespace-nowrap shrink-0 ${
+            compact ? 'text-[11px] sm:text-xs' : 'text-lg sm:text-2xl lg:text-3xl'
           }`}
           data-testid="stage-top-left-time"
         >
           {timeString}
         </div>
 
-        {/* Subtle Center Identity */}
-        <div className="hidden sm:flex items-center justify-center gap-2.5 min-w-0 px-2">
+        {/* Center Church Identity — generous flexible space for longer church names */}
+        <div
+          className={`hidden sm:flex flex-1 items-center justify-center min-w-0 ${
+            compact ? 'gap-1.5 px-1' : 'gap-3 px-2 lg:px-4'
+          }`}
+        >
           {settings.churchLogoDataUrl ? (
             <img
               src={settings.churchLogoDataUrl}
               alt={`${settings.churchName} logo`}
               referrerPolicy="no-referrer"
-              className={`${compact ? 'h-5 max-w-[90px]' : 'h-9 max-w-[160px]'} object-contain`}
+              className={`${
+                compact ? 'h-5 max-w-[56px]' : 'h-9 sm:h-11 max-w-[140px]'
+              } shrink-0 object-contain`}
             />
           ) : (
             <ChurchTimerLogo size={compact ? 18 : 28} />
           )}
           <span
-            className={`font-medium truncate ${mutedTextClass} ${
-              compact ? 'text-xs max-w-[120px]' : 'text-sm sm:text-base max-w-[260px]'
+            className={`font-medium leading-tight text-center line-clamp-2 ${mutedTextClass} ${
+              compact ? 'text-[11px] sm:text-xs' : 'text-sm sm:text-base lg:text-xl'
             }`}
+            data-testid="stage-church-name"
           >
             {settings.churchName}
           </span>
@@ -142,8 +153,8 @@ export const StageDisplay: React.FC<StageDisplayProps> = ({
 
         {/* Top-Right Corner: Live Current Date */}
         <div
-          className={`font-medium text-right shrink-0 ${mutedTextClass} ${
-            compact ? 'text-xs sm:text-sm' : 'text-lg sm:text-2xl lg:text-3xl'
+          className={`font-medium text-right whitespace-nowrap shrink-0 ${mutedTextClass} ${
+            compact ? 'text-[11px] sm:text-xs' : 'text-base sm:text-xl lg:text-2xl'
           }`}
           data-testid="stage-top-right-date"
         >
@@ -375,7 +386,7 @@ export const StageDisplay: React.FC<StageDisplayProps> = ({
                 }`}
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
-                <span>Console</span>
+                <span>Dashboard</span>
               </button>
             )}
           </div>

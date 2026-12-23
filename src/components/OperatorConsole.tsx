@@ -1,8 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
-  ArrowDown,
-  ArrowUp,
+  BarChart3,
   Bell,
   Cast,
   Check,
@@ -35,9 +34,12 @@ import {
   unlockChimeAudio,
 } from '../utils/chimeAudio';
 import {
+  computeDurationFromTimeframe,
+  formatAdjustmentBadge,
   formatCountdown,
   formatDurationBadge,
   formatElapsedOvertime,
+  formatEventTimeframe,
   parseDurationInput,
   SAMPLE_EVENTS,
 } from '../utils/timerLogic';
@@ -53,6 +55,7 @@ interface OperatorConsoleProps {
   dispatch: (action: TimerAction) => void;
   onEnterStageView: () => void;
   onOpenImport: () => void;
+  onOpenReport: () => void;
   onOpenSettings: () => void;
   onChangeSessionId: (nextSessionId: string) => void;
 }
@@ -66,6 +69,7 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
   dispatch,
   onEnterStageView,
   onOpenImport,
+  onOpenReport,
   onOpenSettings,
   onChangeSessionId,
 }) => {
@@ -76,6 +80,8 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
   const [newTitle, setNewTitle] = useState('');
   const [newDuration, setNewDuration] = useState('10:00');
   const [newSpeaker, setNewSpeaker] = useState('');
+  const [newStartTime, setNewStartTime] = useState('');
+  const [newEndTime, setNewEndTime] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
 
   // Inline Edit Event state
@@ -83,6 +89,8 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
   const [editTitle, setEditTitle] = useState('');
   const [editDuration, setEditDuration] = useState('');
   const [editSpeaker, setEditSpeaker] = useState('');
+  const [editStartTime, setEditStartTime] = useState('');
+  const [editEndTime, setEditEndTime] = useState('');
 
   // Drag-and-drop reorder state
   const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
@@ -214,13 +222,14 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
   const handleAddEvent = (e: React.FormEvent) => {
     e.preventDefault();
     const trimmedTitle = newTitle.trim();
-    const parsedSeconds = parseDurationInput(newDuration);
+    const computedFromRange = computeDurationFromTimeframe(newStartTime, newEndTime);
+    const parsedSeconds = parseDurationInput(newDuration) ?? computedFromRange;
     if (!trimmedTitle) {
       setFormError('Enter an event title.');
       return;
     }
     if (!parsedSeconds) {
-      setFormError('Enter a valid duration like 10:00, 15m, or 45s.');
+      setFormError('Enter a valid duration like 10:00, 15m, or a start/end time.');
       return;
     }
     setFormError(null);
@@ -230,11 +239,15 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
         title: trimmedTitle,
         durationSeconds: parsedSeconds,
         speaker: newSpeaker.trim() || undefined,
+        scheduledStartTime: newStartTime || undefined,
+        scheduledEndTime: newEndTime || undefined,
       },
     });
     setNewTitle('');
     setNewDuration('10:00');
     setNewSpeaker('');
+    setNewStartTime('');
+    setNewEndTime('');
   };
 
   const startEdit = (evt: ProgramEvent) => {
@@ -242,6 +255,8 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
     setEditTitle(evt.title);
     setEditDuration(formatCountdown(evt.durationSeconds));
     setEditSpeaker(evt.speaker || '');
+    setEditStartTime(evt.scheduledStartTime || '');
+    setEditEndTime(evt.scheduledEndTime || '');
   };
 
   const saveEdit = (id: string) => {
@@ -254,6 +269,8 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
         title: editTitle.trim(),
         durationSeconds: parsed,
         speaker: editSpeaker.trim() || undefined,
+        scheduledStartTime: editStartTime,
+        scheduledEndTime: editEndTime,
       },
     });
     setEditingId(null);
@@ -264,12 +281,16 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
       {
         churchName: state.settings.churchName,
         exportedAt: new Date().toISOString(),
-        events: state.events.map(({ title, durationSeconds, speaker, notes }) => ({
-          title,
-          durationSeconds,
-          ...(speaker ? { speaker } : {}),
-          ...(notes ? { notes } : {}),
-        })),
+        events: state.events.map(
+          ({ title, durationSeconds, speaker, notes, scheduledStartTime, scheduledEndTime }) => ({
+            title,
+            durationSeconds,
+            ...(speaker ? { speaker } : {}),
+            ...(notes ? { notes } : {}),
+            ...(scheduledStartTime ? { scheduledStartTime } : {}),
+            ...(scheduledEndTime ? { scheduledEndTime } : {}),
+          }),
+        ),
       },
       null,
       2,
@@ -283,7 +304,10 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  const totalProgramSeconds = state.events.reduce((acc, ev) => acc + ev.durationSeconds, 0);
+  const totalProgramSeconds = state.events.reduce(
+    (acc, ev) => acc + Math.max(0, ev.durationSeconds + (ev.addedSeconds ?? 0)),
+    0,
+  );
 
   const statusLabel = state.isFinished
     ? 'Service Complete'
@@ -313,7 +337,7 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
               className="text-[var(--ctp-text)] font-semibold underline decoration-[var(--ctp-accent)] decoration-2 underline-offset-8 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Console
+              Dashboard
             </button>
             <button
               type="button"
@@ -324,27 +348,11 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
             </button>
             <button
               type="button"
-              onClick={onOpenImport}
-              className="hover:text-[var(--ctp-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              Import Program
-            </button>
-            <button
-              type="button"
               onClick={onOpenSettings}
               className="hover:text-[var(--ctp-text)] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               Settings
             </button>
-            <a
-              href="https://flutterwave.com/donate/ze6tj57ds85t"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="inline-flex items-center gap-1.5 hover:text-[var(--ctp-text)] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Heart className="w-3.5 h-3.5 text-rose-500" />
-              <span>Donate</span>
-            </a>
           </nav>
 
           {/* Zone 3: 1 Primary Action */}
@@ -363,7 +371,7 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
       </header>
 
       {/* Mobile Secondary Quick Nav */}
-      <div className="flex md:hidden items-center justify-between gap-2 px-4 py-2 bg-[var(--ctp-surface)] border-b border-[var(--ctp-border)] overflow-x-auto">
+      <div className="flex md:hidden items-center justify-center gap-4 px-4 py-2 bg-[var(--ctp-surface)] border-b border-[var(--ctp-border)] overflow-x-auto">
         <button
           type="button"
           onClick={onEnterStageView}
@@ -373,27 +381,11 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
         </button>
         <button
           type="button"
-          onClick={onOpenImport}
-          className="px-3 py-1.5 text-xs font-medium text-[var(--ctp-text-muted)] hover:text-[var(--ctp-text)] whitespace-nowrap shrink-0"
-        >
-          Import Program
-        </button>
-        <button
-          type="button"
           onClick={onOpenSettings}
           className="px-3 py-1.5 text-xs font-medium text-[var(--ctp-text-muted)] hover:text-[var(--ctp-text)] whitespace-nowrap shrink-0"
         >
           Settings
         </button>
-        <a
-          href="https://flutterwave.com/donate/ze6tj57ds85t"
-          target="_blank"
-          rel="noopener noreferrer"
-          className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-[var(--ctp-text-muted)] hover:text-[var(--ctp-text)] whitespace-nowrap shrink-0"
-        >
-          <Heart className="w-3 h-3 text-rose-500" />
-          <span>Donate</span>
-        </a>
       </div>
 
       {/* Main Operator Workspace */}
@@ -615,26 +607,47 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
               </button>
             </div>
 
-            {/* Timer Controls Options: Start Timer on Next + Alert Chime Test */}
+            {/* Timer Controls Options: Start Timer on Next + Start on Time + Alert Chime Test */}
             <div className="mt-3 pt-3 border-t border-[var(--ctp-border-soft)] flex flex-wrap items-center justify-between gap-3">
-              <label
-                htmlFor="console-start-timer-on-next"
-                className="inline-flex items-center gap-2 text-xs font-medium text-[var(--ctp-text)] cursor-pointer select-none"
-              >
-                <input
-                  id="console-start-timer-on-next"
-                  type="checkbox"
-                  checked={Boolean(state.settings.startTimerOnNext)}
-                  onChange={(e) =>
-                    dispatch({
-                      type: 'UPDATE_SETTINGS',
-                      patch: { startTimerOnNext: e.target.checked },
-                    })
-                  }
-                  className="w-4 h-4 rounded border-[var(--ctp-border)] text-[var(--ctp-accent)] focus:ring-2 focus:ring-blue-500 cursor-pointer"
-                />
-                <span>Start Timer on Next</span>
-              </label>
+              <div className="flex flex-wrap items-center gap-5">
+                <label
+                  htmlFor="console-start-timer-on-next"
+                  className="inline-flex items-center gap-2 text-xs font-medium text-[var(--ctp-text)] cursor-pointer select-none"
+                >
+                  <input
+                    id="console-start-timer-on-next"
+                    type="checkbox"
+                    checked={Boolean(state.settings.startTimerOnNext)}
+                    onChange={(e) =>
+                      dispatch({
+                        type: 'UPDATE_SETTINGS',
+                        patch: { startTimerOnNext: e.target.checked },
+                      })
+                    }
+                    className="w-4 h-4 rounded border-[var(--ctp-border)] text-[var(--ctp-accent)] focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <span>Start Timer on Next</span>
+                </label>
+
+                <label
+                  htmlFor="console-start-on-time"
+                  className="inline-flex items-center gap-2 text-xs font-medium text-[var(--ctp-text)] cursor-pointer select-none"
+                >
+                  <input
+                    id="console-start-on-time"
+                    type="checkbox"
+                    checked={Boolean(state.settings.startOnTime)}
+                    onChange={(e) =>
+                      dispatch({
+                        type: 'UPDATE_SETTINGS',
+                        patch: { startOnTime: e.target.checked },
+                      })
+                    }
+                    className="w-4 h-4 rounded border-[var(--ctp-border)] text-[var(--ctp-accent)] focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                  />
+                  <span>Start on Time</span>
+                </label>
+              </div>
 
               <button
                 type="button"
@@ -729,6 +742,31 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
                       Wi-Fi: {lanOrigin}
                     </p>
                   )}
+                  <button
+                    type="button"
+                    data-testid="remote-theme-toggle"
+                    onClick={() =>
+                      dispatch({
+                        type: 'UPDATE_SETTINGS',
+                        patch: {
+                          remoteTheme: state.settings.remoteTheme === 'dark' ? 'light' : 'dark',
+                        },
+                      })
+                    }
+                    className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-[var(--ctp-border)] bg-[var(--ctp-surface-alt)] text-[11px] font-medium text-[var(--ctp-text)] hover:bg-[var(--ctp-surface-hover)] transition-colors cursor-pointer whitespace-nowrap"
+                  >
+                    {state.settings.remoteTheme === 'dark' ? (
+                      <>
+                        <Sun className="w-3.5 h-3.5 text-amber-400" />
+                        <span>Remote: Dark Theme</span>
+                      </>
+                    ) : (
+                      <>
+                        <Moon className="w-3.5 h-3.5" />
+                        <span>Remote: Light Theme</span>
+                      </>
+                    )}
+                  </button>
                 </div>
 
                 {qrDataUrl && (
@@ -817,7 +855,15 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onOpenReport}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-[var(--ctp-border)] bg-[var(--ctp-surface)] text-xs font-medium text-[var(--ctp-text)] hover:bg-[var(--ctp-surface-alt)] transition-colors cursor-pointer whitespace-nowrap shrink-0"
+              >
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>Report</span>
+              </button>
               <button
                 type="button"
                 onClick={onOpenImport}
@@ -837,6 +883,21 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
               </button>
             </div>
           </div>
+
+          {state.isFinished && (
+            <div className="p-3 rounded-xl bg-[var(--ctp-accent-soft)] border border-[var(--ctp-accent)]/30 flex items-center justify-between gap-3">
+              <span className="text-xs font-medium text-[var(--ctp-text)]">
+                Service complete — review how time was spent across events.
+              </span>
+              <button
+                type="button"
+                onClick={onOpenReport}
+                className="px-3 py-1.5 rounded-lg bg-[var(--ctp-accent)] text-white text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+              >
+                View Report
+              </button>
+            </div>
+          )}
 
           {/* Type in a New Event */}
           <form
@@ -870,6 +931,43 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
                   className="w-full px-3 py-2 rounded-lg bg-[var(--ctp-input-bg)] border border-[var(--ctp-border)] text-sm font-timer text-[var(--ctp-text)] placeholder:text-[var(--ctp-text-muted)] focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-[var(--ctp-text-muted)]">
+                  Start Time (AM/PM)
+                </span>
+                <input
+                  id="new-event-start-time"
+                  type="time"
+                  value={newStartTime}
+                  onChange={(e) => {
+                    const nextStart = e.target.value;
+                    setNewStartTime(nextStart);
+                    const computed = computeDurationFromTimeframe(nextStart, newEndTime);
+                    if (computed) setNewDuration(formatCountdown(computed));
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--ctp-input-bg)] border border-[var(--ctp-border)] text-xs font-timer text-[var(--ctp-text)] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </label>
+              <label className="flex flex-col gap-1">
+                <span className="text-[11px] font-medium text-[var(--ctp-text-muted)]">
+                  End Time (optional)
+                </span>
+                <input
+                  id="new-event-end-time"
+                  type="time"
+                  value={newEndTime}
+                  onChange={(e) => {
+                    const nextEnd = e.target.value;
+                    setNewEndTime(nextEnd);
+                    const computed = computeDurationFromTimeframe(newStartTime, nextEnd);
+                    if (computed) setNewDuration(formatCountdown(computed));
+                  }}
+                  className="w-full px-2.5 py-1.5 rounded-lg bg-[var(--ctp-input-bg)] border border-[var(--ctp-border)] text-xs font-timer text-[var(--ctp-text)] focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </label>
             </div>
 
             <div className="flex items-center gap-2">
@@ -934,6 +1032,38 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
                           aria-label="Edit event duration"
                           className="col-span-4 px-2.5 py-1.5 rounded-lg bg-[var(--ctp-input-bg)] border border-[var(--ctp-border)] text-sm font-timer text-[var(--ctp-text)]"
                         />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-[var(--ctp-text-muted)]">Start (AM/PM)</span>
+                          <input
+                            type="time"
+                            value={editStartTime}
+                            onChange={(e) => {
+                              const nextStart = e.target.value;
+                              setEditStartTime(nextStart);
+                              const computed = computeDurationFromTimeframe(nextStart, editEndTime);
+                              if (computed) setEditDuration(formatCountdown(computed));
+                            }}
+                            aria-label="Edit event start time"
+                            className="px-2 py-1 rounded-lg bg-[var(--ctp-input-bg)] border border-[var(--ctp-border)] text-xs font-timer text-[var(--ctp-text)]"
+                          />
+                        </label>
+                        <label className="flex flex-col gap-0.5">
+                          <span className="text-[10px] text-[var(--ctp-text-muted)]">End (optional)</span>
+                          <input
+                            type="time"
+                            value={editEndTime}
+                            onChange={(e) => {
+                              const nextEnd = e.target.value;
+                              setEditEndTime(nextEnd);
+                              const computed = computeDurationFromTimeframe(editStartTime, nextEnd);
+                              if (computed) setEditDuration(formatCountdown(computed));
+                            }}
+                            aria-label="Edit event end time"
+                            className="px-2 py-1 rounded-lg bg-[var(--ctp-input-bg)] border border-[var(--ctp-border)] text-xs font-timer text-[var(--ctp-text)]"
+                          />
+                        </label>
                       </div>
                       <div className="flex items-center gap-2">
                         <input
@@ -1053,40 +1183,42 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
                             {evt.title}
                           </span>
                         </div>
-                        {evt.speaker && (
-                          <div className="text-xs text-[var(--ctp-text-muted)] truncate">
-                            {evt.speaker}
+                        {(evt.speaker || evt.scheduledStartTime || evt.scheduledEndTime || evt.addedSeconds) && (
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-[var(--ctp-text-muted)] mt-0.5">
+                            {(evt.scheduledStartTime || evt.scheduledEndTime) && (
+                              <span className="font-timer text-[var(--ctp-text)] opacity-80">
+                                {formatEventTimeframe(evt)}
+                              </span>
+                            )}
+                            {evt.speaker && <span className="truncate">{evt.speaker}</span>}
+                            {Boolean(evt.addedSeconds) && (
+                              <span
+                                data-testid={`event-ext-badge-${idx}`}
+                                className={`font-timer font-semibold ${
+                                  (evt.addedSeconds ?? 0) > 0
+                                    ? 'text-amber-500'
+                                    : 'text-sky-500'
+                                }`}
+                              >
+                                {formatAdjustmentBadge(evt.addedSeconds ?? 0)}
+                              </span>
+                            )}
                           </div>
                         )}
                       </div>
-                      <span className="font-timer text-xs font-semibold text-[var(--ctp-text-muted)] shrink-0">
-                        {formatDurationBadge(evt.durationSeconds)}
-                      </span>
+                      <div className="flex flex-col items-end shrink-0">
+                        <span className="font-timer text-xs font-semibold text-[var(--ctp-text-muted)]">
+                          {formatDurationBadge(evt.durationSeconds + (evt.addedSeconds ?? 0))}
+                        </span>
+                        {Boolean(evt.addedSeconds) && (
+                          <span className="font-timer text-[10px] text-[var(--ctp-text-muted)] opacity-70 line-through">
+                            {formatDurationBadge(evt.durationSeconds)}
+                          </span>
+                        )}
+                      </div>
                     </button>
 
                     <div className="flex items-center gap-1 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          dispatch({ type: 'REORDER_EVENT', fromIndex: idx, toIndex: idx - 1 })
-                        }
-                        disabled={idx === 0}
-                        aria-label={`Move ${evt.title} up`}
-                        className="p-1.5 rounded-lg text-[var(--ctp-text-muted)] hover:text-[var(--ctp-text)] hover:bg-[var(--ctp-surface-alt)] disabled:opacity-25 cursor-pointer"
-                      >
-                        <ArrowUp className="w-3.5 h-3.5" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          dispatch({ type: 'REORDER_EVENT', fromIndex: idx, toIndex: idx + 1 })
-                        }
-                        disabled={idx === state.events.length - 1}
-                        aria-label={`Move ${evt.title} down`}
-                        className="p-1.5 rounded-lg text-[var(--ctp-text-muted)] hover:text-[var(--ctp-text)] hover:bg-[var(--ctp-surface-alt)] disabled:opacity-25 cursor-pointer"
-                      >
-                        <ArrowDown className="w-3.5 h-3.5" />
-                      </button>
                       <button
                         type="button"
                         onClick={() => startEdit(evt)}
@@ -1114,19 +1246,33 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
 
       {/* Quiet Attribution Footer */}
       <footer className="border-t border-[var(--ctp-border)] bg-[var(--ctp-surface)] px-6 pt-3.5 pb-16 sm:pb-3.5 text-xs text-[var(--ctp-text-muted)]">
-        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-2 sm:pr-36">
+        <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 sm:pr-36">
           <span>Church Timer Pro</span>
-          <span>
-            Built by David A. Adeleke ·{' '}
+          <div className="flex flex-wrap items-center gap-3">
             <a
-              href="https://www.instagram.com/thedavidadeleke/"
+              href="https://flutterwave.com/donate/ze6tj57ds85t"
               target="_blank"
               rel="noopener noreferrer"
-              className="font-medium text-[var(--ctp-text)] hover:underline"
+              className="inline-flex items-center gap-1.5 font-medium text-[var(--ctp-text)] hover:text-rose-500 transition-colors whitespace-nowrap shrink-0"
             >
-              Follow @thedavidadeleke
+              <Heart className="w-3.5 h-3.5 text-rose-500" />
+              <span>Donate</span>
             </a>
-          </span>
+            <span aria-hidden="true" className="opacity-40">
+              ·
+            </span>
+            <span>
+              Built by David A. Adeleke ·{' '}
+              <a
+                href="https://www.instagram.com/thedavidadeleke/"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-medium text-[var(--ctp-text)] hover:underline"
+              >
+                Follow @thedavidadeleke
+              </a>
+            </span>
+          </div>
         </div>
       </footer>
     </div>

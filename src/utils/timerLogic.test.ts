@@ -2,12 +2,18 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   applyTimerAction,
+  buildServiceReportRows,
   computeTimerReadout,
   createInitialTimerState,
+  findDueScheduledEvent,
+  formatAdjustmentBadge,
   formatClockDate,
   formatClockTime,
   formatCountdown,
   formatElapsedOvertime,
+  formatEventTimeframe,
+  formatTimeAmPm,
+  parseClockTimeTo24h,
   parseDurationInput,
   parseProgramImport,
 } from './timerLogic';
@@ -34,6 +40,22 @@ test('formatClockTime and formatClockDate honor selected formats', () => {
   assert.equal(formatClockDate(sample, 'numeric-uk'), '17/12/2026');
   assert.equal(formatClockDate(sample, 'medium'), 'Dec 17, 2026');
   assert.equal(formatClockDate(sample, 'full'), 'Thursday, December 17, 2026');
+});
+
+test('AM/PM clock parsing and timeframe formatting work accurately', () => {
+  assert.equal(parseClockTimeTo24h('9:00 AM'), '09:00');
+  assert.equal(parseClockTimeTo24h('9:18am'), '09:18');
+  assert.equal(parseClockTimeTo24h('12:00 AM'), '00:00');
+  assert.equal(parseClockTimeTo24h('12:30 PM'), '12:30');
+  assert.equal(parseClockTimeTo24h('1:45pm'), '13:45');
+  assert.equal(formatTimeAmPm('09:00'), '9:00 AM');
+  assert.equal(formatTimeAmPm('13:45'), '1:45 PM');
+  assert.equal(
+    formatEventTimeframe({ scheduledStartTime: '09:00', scheduledEndTime: '09:15' }),
+    '9:00 AM – 9:15 AM',
+  );
+  assert.equal(formatAdjustmentBadge(120), '+2:00 ext');
+  assert.equal(formatAdjustmentBadge(-30), '-0:30');
 });
 
 test('computeTimerReadout transitions cleanly to TIME IS UP and counts overtime only after zero', () => {
@@ -67,7 +89,7 @@ test('computeTimerReadout transitions cleanly to TIME IS UP and counts overtime 
   assert.equal(formatElapsedOvertime(over.overtimeSeconds), '+00:15');
 });
 
-test('time adjustment nudges (+1m, -1m, +30s, -30s) work and recover from overtime', () => {
+test('time adjustment nudges track addedSeconds on the program event and recover from overtime', () => {
   const t0 = 2_000_000;
   let state = createInitialTimerState('TEST', t0);
   state = applyTimerAction(
@@ -77,9 +99,11 @@ test('time adjustment nudges (+1m, -1m, +30s, -30s) work and recover from overti
   );
   state = applyTimerAction(state, { type: 'ADJUST_TIME', deltaSeconds: 60 }, t0);
   assert.equal(state.activeDurationSeconds, 120);
+  assert.equal(state.events[0].addedSeconds, 60);
 
   state = applyTimerAction(state, { type: 'ADJUST_TIME', deltaSeconds: -30 }, t0);
   assert.equal(state.activeDurationSeconds, 90);
+  assert.equal(state.events[0].addedSeconds, 30);
 
   // Run into overtime (+10s past 90s)
   state = applyTimerAction(state, { type: 'PLAY' }, t0);
@@ -91,6 +115,77 @@ test('time adjustment nudges (+1m, -1m, +30s, -30s) work and recover from overti
   const recovered = computeTimerReadout(state, t0 + 100_000);
   assert.equal(recovered.isOvertime, false);
   assert.equal(formatCountdown(recovered.remainingSeconds), '00:30');
+  assert.equal(state.events[0].addedSeconds, 70);
+});
+
+test('service event logs record actual elapsed time, extensions, and overtime for end-of-service report', () => {
+  const t0 = 5_000_000;
+  let state = createInitialTimerState('TEST', t0);
+  state = applyTimerAction(
+    state,
+    {
+      type: 'SET_EVENTS',
+      events: [
+        { id: 'e1', title: 'Prayer', durationSeconds: 60, scheduledStartTime: '09:00' },
+        { id: 'e2', title: 'Sermon', durationSeconds: 120, scheduledStartTime: '09:01' },
+      ],
+    },
+    t0,
+  );
+  state = applyTimerAction(state, { type: 'PLAY' }, t0);
+  state = applyTimerAction(state, { type: 'ADJUST_TIME', deltaSeconds: 30 }, t0 + 20_000);
+  // Advance after 100s on Prayer (planned 60s, extended +30s = effective 90s, overtime 10s)
+  state = applyTimerAction(state, { type: 'NEXT_EVENT', forceStart: true }, t0 + 100_000);
+  // Finish after 80s on Sermon (planned 120s, under by 40s)
+  state = applyTimerAction(state, { type: 'FINISH_SERVICE' }, t0 + 180_000);
+
+  const report = buildServiceReportRows(state, t0 + 180_000);
+  assert.equal(report.length, 2);
+  assert.equal(report[0].plannedDurationSeconds, 60);
+  assert.equal(report[0].adjustedSeconds, 30);
+  assert.equal(report[0].effectiveDurationSeconds, 90);
+  assert.equal(report[0].actualElapsedSeconds, 100);
+  assert.equal(report[0].overtimeSeconds, 10);
+  assert.equal(report[1].plannedDurationSeconds, 120);
+  assert.equal(report[1].actualElapsedSeconds, 80);
+  assert.equal(report[1].overtimeSeconds, 0);
+});
+
+test('findDueScheduledEvent auto-triggers once inside the scheduled minute when startOnTime is enabled', () => {
+  const scheduled = new Date(2026, 11, 20, 9, 30, 5).getTime();
+  let state = createInitialTimerState('TEST', scheduled);
+  state = applyTimerAction(
+    state,
+    {
+      type: 'SET_EVENTS',
+      events: [
+        { id: 'a', title: 'Intro', durationSeconds: 300, scheduledStartTime: '09:00' },
+        { id: 'b', title: 'Worship', durationSeconds: 600, scheduledStartTime: '09:30' },
+      ],
+    },
+    scheduled,
+  );
+  // Disabled by default
+  assert.equal(findDueScheduledEvent(state, scheduled), null);
+
+  state = applyTimerAction(
+    state,
+    { type: 'UPDATE_SETTINGS', patch: { startOnTime: true } },
+    scheduled,
+  );
+  const due = findDueScheduledEvent(state, scheduled);
+  assert.ok(due);
+  assert.equal(due.index, 1);
+
+  state = applyTimerAction(
+    state,
+    { type: 'SELECT_EVENT', index: due.index, forceStart: true, autoTriggerKey: due.triggerKey },
+    scheduled,
+  );
+  assert.equal(state.currentIndex, 1);
+  assert.equal(state.startedAtMs, scheduled);
+  // Must not re-trigger for the same minute key
+  assert.equal(findDueScheduledEvent(state, scheduled + 10_000), null);
 });
 
 test('NEXT_EVENT advances through queue and ends on Thank You for Coming screen after last event', () => {
@@ -136,14 +231,12 @@ test('startTimerOnNext controls whether clicking Next starts the timer or waits 
     t0,
   );
 
-  // Off (default): even if running, clicking Next leaves timer paused until Start is clicked
   state = applyTimerAction(state, { type: 'PLAY' }, t0);
   assert.notEqual(state.startedAtMs, null);
   state = applyTimerAction(state, { type: 'NEXT_EVENT' }, t0 + 1000);
   assert.equal(state.currentIndex, 1);
   assert.equal(state.startedAtMs, null);
 
-  // On: clicking Next starts the next event immediately
   state = applyTimerAction(
     state,
     { type: 'UPDATE_SETTINGS', patch: { startTimerOnNext: true } },
@@ -154,17 +247,18 @@ test('startTimerOnNext controls whether clicking Next starts the timer or waits 
   assert.equal(state.startedAtMs, t0 + 3000);
 });
 
-test('parseDurationInput and parseProgramImport support JSON, CSV, and plain text', () => {
+test('parseDurationInput and parseProgramImport support JSON, CSV, plain text, and AM/PM timeframes', () => {
   assert.equal(parseDurationInput('15:00'), 900);
   assert.equal(parseDurationInput('1:05:00'), 3900);
   assert.equal(parseDurationInput('20m'), 1200);
   assert.equal(parseDurationInput('45s'), 45);
+  assert.equal(parseDurationInput('9:00 AM'), null);
 
   const jsonResult = parseProgramImport(
     JSON.stringify({
       churchName: 'City Hope Church',
       events: [
-        { title: 'Opening Worship', duration: '12:00', speaker: 'Choir' },
+        { title: 'Opening Worship', duration: '12:00', speaker: 'Choir', startTime: '9:00 AM' },
         { title: 'Sermon', durationSeconds: 1800, speaker: 'Pastor Mike' },
       ],
     }),
@@ -173,6 +267,7 @@ test('parseDurationInput and parseProgramImport support JSON, CSV, and plain tex
   assert.equal(jsonResult.churchName, 'City Hope Church');
   assert.equal(jsonResult.events.length, 2);
   assert.equal(jsonResult.events[0].durationSeconds, 720);
+  assert.equal(jsonResult.events[0].scheduledStartTime, '09:00');
   assert.equal(jsonResult.events[1].durationSeconds, 1800);
 
   const csvResult = parseProgramImport(
@@ -191,6 +286,18 @@ test('parseDurationInput and parseProgramImport support JSON, CSV, and plain tex
   assert.equal(textResult.events[0].title, 'Opening Prayer');
   assert.equal(textResult.events[1].speaker, 'Band');
   assert.equal(textResult.events[2].durationSeconds, 2100);
+
+  const outlineResult = parseProgramImport(
+    'Prayer Session: *Sis Tessy Paul* (9:18am - 9:28am)\nThe Word: Pastor Sam 11:00am - 11:35am',
+  );
+  assert.equal(outlineResult.detectedFormat, 'text');
+  assert.equal(outlineResult.events.length, 2);
+  assert.equal(outlineResult.events[0].title, 'Prayer Session');
+  assert.equal(outlineResult.events[0].speaker, 'Sis Tessy Paul');
+  assert.equal(outlineResult.events[0].scheduledStartTime, '09:18');
+  assert.equal(outlineResult.events[0].scheduledEndTime, '09:28');
+  assert.equal(outlineResult.events[0].durationSeconds, 600);
+  assert.equal(outlineResult.events[1].durationSeconds, 2100);
 });
 
 test('shouldTriggerZeroChime alerts once when running timer hits 00:00', () => {

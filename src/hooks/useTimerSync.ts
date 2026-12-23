@@ -4,7 +4,8 @@ import {
   applyTimerAction,
   computeTimerReadout,
   createInitialTimerState,
-  normalizeLegacyChurchSettings,
+  findDueScheduledEvent,
+  normalizeTimerState,
 } from '../utils/timerLogic';
 
 export type ClientRole = 'console' | 'stage' | 'remote';
@@ -25,10 +26,7 @@ function loadPersistedState(sessionId: string): TimerState | null {
     const parsed = JSON.parse(raw) as TimerState;
     if (!parsed || !Array.isArray(parsed.events) || !parsed.settings) return null;
 
-    return {
-      ...parsed,
-      settings: normalizeLegacyChurchSettings(parsed.settings),
-    };
+    return normalizeTimerState(parsed);
   } catch {
     return null;
   }
@@ -44,14 +42,8 @@ function savePersistedState(state: TimerState) {
 
 export function useTimerSync(sessionId: string, role: ClientRole) {
   const [state, setState] = useState<TimerState>(() => {
-    if (role === 'console') {
-      const saved = loadPersistedState(sessionId);
-      if (saved) return saved;
-    } else {
-      // Stage/remote on same browser can also read persisted state initially until WS sync arrives
-      const saved = loadPersistedState(sessionId);
-      if (saved) return saved;
-    }
+    const saved = loadPersistedState(sessionId);
+    if (saved) return saved;
     return createInitialTimerState(sessionId);
   });
 
@@ -93,10 +85,7 @@ export function useTimerSync(sessionId: string, role: ClientRole) {
     channel.onmessage = (event: MessageEvent) => {
       const msg = event.data as { type?: string; state?: TimerState };
       if (msg?.type === 'LOCAL_STATE_SYNC' && msg.state) {
-        const normalizedState: TimerState = {
-          ...msg.state,
-          settings: normalizeLegacyChurchSettings(msg.state.settings),
-        };
+        const normalizedState = normalizeTimerState(msg.state);
         setState((prev) =>
           normalizedState.updatedAtMs >= prev.updatedAtMs ? normalizedState : prev,
         );
@@ -138,10 +127,7 @@ export function useTimerSync(sessionId: string, role: ClientRole) {
             presence?: PresenceInfo;
           };
           if (msg.type === 'STATE_SYNC' && msg.state) {
-            setState({
-              ...msg.state,
-              settings: normalizeLegacyChurchSettings(msg.state.settings),
-            });
+            setState(normalizeTimerState(msg.state));
             if (msg.presence) setPresence(msg.presence);
           }
         } catch {
@@ -220,6 +206,22 @@ export function useTimerSync(sessionId: string, role: ClientRole) {
     readout.isOvertime,
     dispatch,
   ]);
+
+  // Optional wall-clock auto-start when "Start on Time" is checked (console drives it)
+  useEffect(() => {
+    if (role !== 'console' || !state.settings.startOnTime || state.isFinished) {
+      return;
+    }
+    const due = findDueScheduledEvent(state, nowMs);
+    if (due) {
+      dispatch({
+        type: 'SELECT_EVENT',
+        index: due.index,
+        forceStart: true,
+        autoTriggerKey: due.triggerKey,
+      });
+    }
+  }, [role, state, nowMs, dispatch]);
 
   return {
     state,

@@ -2,6 +2,7 @@ import type {
   ComputedTimerReadout,
   DateFormatOption,
   ProgramEvent,
+  ServiceEventLog,
   TimeFormatOption,
   TimerAction,
   TimerSettings,
@@ -17,11 +18,13 @@ export const DEFAULT_SETTINGS: TimerSettings = {
   timeFormat: '12h-sec',
   dateFormat: 'full',
   stageTheme: 'light',
+  remoteTheme: 'light',
   consoleTheme: 'light',
   timerFont: 'jetbrains',
   warningThresholdSeconds: 60,
   autoAdvance: false,
   startTimerOnNext: false,
+  startOnTime: false,
   thankYouTitle: 'Thank You for Coming',
   thankYouSubtitle: 'We are grateful you worshipped with us today. Have a blessed week.',
   showSplashOnLaunch: true,
@@ -40,7 +43,21 @@ export function normalizeLegacyChurchSettings(
       merged.churchLogoDataUrl = DEFAULT_CHURCH_LOGO_URL;
     }
   }
+  merged.remoteTheme = merged.remoteTheme === 'dark' ? 'dark' : 'light';
+  merged.startOnTime = Boolean(merged.startOnTime);
   return merged;
+}
+
+export function normalizeTimerState(raw: TimerState): TimerState {
+  return {
+    ...raw,
+    eventLogs: Array.isArray(raw.eventLogs) ? raw.eventLogs : [],
+    currentEventStartedAtMs:
+      typeof raw.currentEventStartedAtMs === 'number' ? raw.currentEventStartedAtMs : null,
+    lastAutoTriggeredKey:
+      typeof raw.lastAutoTriggeredKey === 'string' ? raw.lastAutoTriggeredKey : null,
+    settings: normalizeLegacyChurchSettings(raw.settings),
+  };
 }
 
 export const SAMPLE_EVENTS: ProgramEvent[] = [
@@ -50,6 +67,8 @@ export const SAMPLE_EVENTS: ProgramEvent[] = [
     durationSeconds: 300,
     speaker: 'Pastor Daniel Brooks',
     notes: 'Greet guests and online congregation',
+    scheduledStartTime: '09:00',
+    scheduledEndTime: '09:05',
   },
   {
     id: 'evt-worship',
@@ -57,6 +76,8 @@ export const SAMPLE_EVENTS: ProgramEvent[] = [
     durationSeconds: 1200,
     speaker: 'Worship Ministry',
     notes: '3 songs + congregational chorus',
+    scheduledStartTime: '09:05',
+    scheduledEndTime: '09:25',
   },
   {
     id: 'evt-announcements',
@@ -64,6 +85,8 @@ export const SAMPLE_EVENTS: ProgramEvent[] = [
     durationSeconds: 420,
     speaker: 'Deacon Hannah Cole',
     notes: 'Midweek prayer & youth retreat signups',
+    scheduledStartTime: '09:25',
+    scheduledEndTime: '09:32',
   },
   {
     id: 'evt-sermon',
@@ -71,6 +94,8 @@ export const SAMPLE_EVENTS: ProgramEvent[] = [
     durationSeconds: 2400,
     speaker: 'Lead Pastor Samuel Adeyemi',
     notes: 'Scripture reading + message',
+    scheduledStartTime: '09:32',
+    scheduledEndTime: '10:12',
   },
   {
     id: 'evt-benediction',
@@ -78,6 +103,8 @@ export const SAMPLE_EVENTS: ProgramEvent[] = [
     durationSeconds: 480,
     speaker: 'Lead Pastor Samuel Adeyemi',
     notes: 'Closing prayer & dismissal',
+    scheduledStartTime: '10:12',
+    scheduledEndTime: '10:20',
   },
 ];
 
@@ -92,6 +119,9 @@ export function createInitialTimerState(
     activeDurationSeconds: SAMPLE_EVENTS[0].durationSeconds,
     accumulatedElapsedMs: 0,
     startedAtMs: null,
+    currentEventStartedAtMs: null,
+    lastAutoTriggeredKey: null,
+    eventLogs: [],
     isFinished: false,
     isBlackout: false,
     settings: { ...DEFAULT_SETTINGS },
@@ -125,6 +155,15 @@ export function formatDurationBadge(totalSeconds: number): string {
   return `${pad2(mins)}:${pad2(secs)}`;
 }
 
+export function formatAdjustmentBadge(addedSeconds: number): string {
+  if (!addedSeconds) return '';
+  const sign = addedSeconds > 0 ? '+' : '-';
+  const abs = Math.abs(Math.round(addedSeconds));
+  const mins = Math.floor(abs / 60);
+  const secs = abs % 60;
+  return `${sign}${mins}:${pad2(secs)}${addedSeconds > 0 ? ' ext' : ''}`;
+}
+
 export function formatElapsedOvertime(overtimeSeconds: number): string {
   const safe = Math.max(0, Math.floor(overtimeSeconds));
   const hours = Math.floor(safe / 3600);
@@ -134,6 +173,120 @@ export function formatElapsedOvertime(overtimeSeconds: number): string {
     return `+${hours}:${pad2(mins)}:${pad2(secs)}`;
   }
   return `+${pad2(mins)}:${pad2(secs)}`;
+}
+
+export function parseClockTimeTo24h(raw: string | undefined | null): string | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (!trimmed) return null;
+
+  const match = trimmed.match(/^(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?|am|pm)?$/i);
+  if (!match) return null;
+
+  let hours = Number.parseInt(match[1], 10);
+  const mins = match[2] ? Number.parseInt(match[2], 10) : 0;
+  const meridiemRaw = match[3]?.replace(/\./g, '').toLowerCase();
+
+  if (Number.isNaN(hours) || Number.isNaN(mins) || mins < 0 || mins > 59) return null;
+
+  if (meridiemRaw) {
+    if (hours < 1 || hours > 12) return null;
+    if (meridiemRaw === 'am') {
+      hours = hours === 12 ? 0 : hours;
+    } else {
+      hours = hours === 12 ? 12 : hours + 12;
+    }
+  } else {
+    if (hours < 0 || hours > 23) return null;
+  }
+
+  return `${pad2(hours)}:${pad2(mins)}`;
+}
+
+export function formatTimeAmPm(hhmm: string | undefined | null): string {
+  if (!hhmm) return '';
+  const parsed24 = parseClockTimeTo24h(hhmm);
+  if (!parsed24) return hhmm;
+  const [hStr, mStr] = parsed24.split(':');
+  const h24 = Number.parseInt(hStr, 10);
+  const period = h24 >= 12 ? 'PM' : 'AM';
+  const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
+  return `${h12}:${mStr} ${period}`;
+}
+
+export function formatEventTimeframe(
+  event: Pick<ProgramEvent, 'scheduledStartTime' | 'scheduledEndTime'>,
+): string {
+  const start = formatTimeAmPm(event.scheduledStartTime);
+  const end = formatTimeAmPm(event.scheduledEndTime);
+  if (start && end) return `${start} – ${end}`;
+  return start || end || '';
+}
+
+function clockTimeToMinutes(hhmm: string): number {
+  const [h, m] = hhmm.split(':').map((x) => Number.parseInt(x, 10));
+  return h * 60 + m;
+}
+
+export function computeDurationFromTimeframe(
+  startHhmm: string | undefined,
+  endHhmm: string | undefined,
+): number | null {
+  if (!startHhmm || !endHhmm) return null;
+  const s = parseClockTimeTo24h(startHhmm);
+  const e = parseClockTimeTo24h(endHhmm);
+  if (!s || !e) return null;
+  const diffMins = clockTimeToMinutes(e) - clockTimeToMinutes(s);
+  if (diffMins <= 0 || diffMins > 360) return null;
+  return diffMins * 60;
+}
+
+export function computeScheduledStartEpochMs(hhmm: string, nowMs: number): number | null {
+  const parsed = parseClockTimeTo24h(hhmm);
+  if (!parsed) return null;
+  const [h, m] = parsed.split(':').map((x) => Number.parseInt(x, 10));
+  const d = new Date(nowMs);
+  d.setHours(h, m, 0, 0);
+  return d.getTime();
+}
+
+export interface ScheduledTriggerMatch {
+  index: number;
+  triggerKey: string;
+}
+
+/**
+ * Returns the event index to auto-start when `startOnTime` is enabled and
+ * the current wall-clock time falls within the 60-second start window.
+ */
+export function findDueScheduledEvent(
+  state: TimerState,
+  nowMs: number,
+): ScheduledTriggerMatch | null {
+  if (!state.settings.startOnTime || state.isFinished || state.events.length === 0) {
+    return null;
+  }
+  const d = new Date(nowMs);
+  const dayKey = `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+
+  for (let i = 0; i < state.events.length; i += 1) {
+    const evt = state.events[i];
+    if (!evt.scheduledStartTime) continue;
+    const startEpoch = computeScheduledStartEpochMs(evt.scheduledStartTime, nowMs);
+    if (startEpoch === null) continue;
+    const delta = nowMs - startEpoch;
+    if (delta >= 0 && delta < 60_000) {
+      const triggerKey = `${dayKey}:${evt.id}:${evt.scheduledStartTime}`;
+      if (state.lastAutoTriggeredKey === triggerKey) {
+        return null;
+      }
+      if (state.currentIndex === i && state.startedAtMs !== null) {
+        return null;
+      }
+      return { index: i, triggerKey };
+    }
+  }
+  return null;
 }
 
 export function formatClockTime(date: Date, format: TimeFormatOption): string {
@@ -256,6 +409,108 @@ function generateEventId(): string {
   return `evt-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 }
 
+function recordActiveEventLog(state: TimerState, nowMs: number): ServiceEventLog[] {
+  const existingLogs = Array.isArray(state.eventLogs) ? state.eventLogs : [];
+  if (state.isFinished || state.events.length === 0) return existingLogs;
+
+  const evt = state.events[state.currentIndex];
+  if (!evt) return existingLogs;
+
+  const elapsedMs = getElapsedMs(state, nowMs);
+  const elapsedSeconds = Math.round(elapsedMs / 1000);
+  if (elapsedSeconds <= 0 && state.startedAtMs === null && state.currentEventStartedAtMs === null) {
+    return existingLogs;
+  }
+
+  const adjustedSeconds = evt.addedSeconds ?? 0;
+  const effectiveDurationSeconds = Math.max(0, evt.durationSeconds + adjustedSeconds);
+  const existingIdx = existingLogs.findIndex((l) => l.eventId === evt.id);
+
+  if (existingIdx >= 0) {
+    const prev = existingLogs[existingIdx];
+    const totalActual = prev.actualElapsedSeconds + elapsedSeconds;
+    const updated: ServiceEventLog = {
+      ...prev,
+      title: evt.title,
+      speaker: evt.speaker,
+      scheduledStartTime: evt.scheduledStartTime,
+      scheduledEndTime: evt.scheduledEndTime,
+      plannedDurationSeconds: evt.durationSeconds,
+      adjustedSeconds,
+      effectiveDurationSeconds,
+      actualElapsedSeconds: totalActual,
+      overtimeSeconds: Math.max(0, totalActual - effectiveDurationSeconds),
+      startedAtMs: prev.startedAtMs ?? state.currentEventStartedAtMs ?? state.startedAtMs,
+      endedAtMs: nowMs,
+    };
+    return existingLogs.map((item, i) => (i === existingIdx ? updated : item));
+  }
+
+  const entry: ServiceEventLog = {
+    eventId: evt.id,
+    title: evt.title,
+    speaker: evt.speaker,
+    scheduledStartTime: evt.scheduledStartTime,
+    scheduledEndTime: evt.scheduledEndTime,
+    plannedDurationSeconds: evt.durationSeconds,
+    adjustedSeconds,
+    effectiveDurationSeconds,
+    actualElapsedSeconds: elapsedSeconds,
+    overtimeSeconds: Math.max(0, elapsedSeconds - effectiveDurationSeconds),
+    startedAtMs: state.currentEventStartedAtMs ?? state.startedAtMs ?? null,
+    endedAtMs: nowMs,
+  };
+  return [...existingLogs, entry];
+}
+
+export function buildServiceReportRows(
+  state: TimerState,
+  nowMs: number = Date.now(),
+): ServiceEventLog[] {
+  const withActive = recordActiveEventLog(state, nowMs);
+  const byId = new Map(withActive.map((l) => [l.eventId, l]));
+
+  return state.events.map((evt) => {
+    const logged = byId.get(evt.id);
+    if (logged) {
+      const adjustedSeconds = evt.addedSeconds ?? logged.adjustedSeconds;
+      const effectiveDurationSeconds = Math.max(0, evt.durationSeconds + adjustedSeconds);
+      return {
+        ...logged,
+        title: evt.title,
+        speaker: evt.speaker,
+        scheduledStartTime: evt.scheduledStartTime,
+        scheduledEndTime: evt.scheduledEndTime,
+        plannedDurationSeconds: evt.durationSeconds,
+        adjustedSeconds,
+        effectiveDurationSeconds,
+        overtimeSeconds: Math.max(0, logged.actualElapsedSeconds - effectiveDurationSeconds),
+      };
+    }
+    const adjustedSeconds = evt.addedSeconds ?? 0;
+    const effectiveDurationSeconds = Math.max(0, evt.durationSeconds + adjustedSeconds);
+    return {
+      eventId: evt.id,
+      title: evt.title,
+      speaker: evt.speaker,
+      scheduledStartTime: evt.scheduledStartTime,
+      scheduledEndTime: evt.scheduledEndTime,
+      plannedDurationSeconds: evt.durationSeconds,
+      adjustedSeconds,
+      effectiveDurationSeconds,
+      actualElapsedSeconds: 0,
+      overtimeSeconds: 0,
+      startedAtMs: null,
+      endedAtMs: 0,
+    };
+  });
+}
+
+function effectiveDurationForEvent(evt: ProgramEvent | undefined): number {
+  if (!evt) return 0;
+  return Math.max(5, evt.durationSeconds + (evt.addedSeconds ?? 0));
+}
+
 export function applyTimerAction(
   state: TimerState,
   action: TimerAction,
@@ -265,13 +520,18 @@ export function applyTimerAction(
     case 'PLAY': {
       if (state.events.length === 0) return state;
       if (state.isFinished) {
-        const firstDuration = state.events[0]?.durationSeconds ?? 300;
+        const cleanedEvents = state.events.map((e) => ({ ...e, addedSeconds: undefined }));
+        const firstDuration = cleanedEvents[0]?.durationSeconds ?? 300;
         return {
           ...state,
+          events: cleanedEvents,
           currentIndex: 0,
           activeDurationSeconds: firstDuration,
           accumulatedElapsedMs: 0,
           startedAtMs: nowMs,
+          currentEventStartedAtMs: nowMs,
+          lastAutoTriggeredKey: null,
+          eventLogs: [],
           isFinished: false,
           isBlackout: false,
           updatedAtMs: nowMs,
@@ -281,6 +541,7 @@ export function applyTimerAction(
       return {
         ...state,
         startedAtMs: nowMs,
+        currentEventStartedAtMs: state.currentEventStartedAtMs ?? nowMs,
         isBlackout: false,
         updatedAtMs: nowMs,
       };
@@ -306,9 +567,10 @@ export function applyTimerAction(
       const currentEvent = state.events[state.currentIndex];
       return {
         ...state,
-        activeDurationSeconds: currentEvent ? currentEvent.durationSeconds : 0,
+        activeDurationSeconds: effectiveDurationForEvent(currentEvent),
         accumulatedElapsedMs: 0,
         startedAtMs: null,
+        currentEventStartedAtMs: null,
         isFinished: false,
         updatedAtMs: nowMs,
       };
@@ -316,15 +578,24 @@ export function applyTimerAction(
 
     case 'NEXT_EVENT': {
       if (state.events.length === 0) {
-        return { ...state, isFinished: true, startedAtMs: null, updatedAtMs: nowMs };
+        return {
+          ...state,
+          isFinished: true,
+          startedAtMs: null,
+          currentEventStartedAtMs: null,
+          updatedAtMs: nowMs,
+        };
       }
       if (state.isFinished) return state;
+      const eventLogs = recordActiveEventLog(state, nowMs);
       const nextIndex = state.currentIndex + 1;
       if (nextIndex >= state.events.length) {
         return {
           ...state,
           startedAtMs: null,
           accumulatedElapsedMs: 0,
+          currentEventStartedAtMs: null,
+          eventLogs,
           isFinished: true,
           updatedAtMs: nowMs,
         };
@@ -334,9 +605,11 @@ export function applyTimerAction(
       return {
         ...state,
         currentIndex: nextIndex,
-        activeDurationSeconds: nextEvent.durationSeconds,
+        activeDurationSeconds: effectiveDurationForEvent(nextEvent),
         accumulatedElapsedMs: 0,
         startedAtMs: shouldStartNext ? nowMs : null,
+        currentEventStartedAtMs: shouldStartNext ? nowMs : null,
+        eventLogs,
         isFinished: false,
         updatedAtMs: nowMs,
       };
@@ -344,26 +617,33 @@ export function applyTimerAction(
 
     case 'PREV_EVENT': {
       if (state.events.length === 0) return state;
+      const eventLogs = recordActiveEventLog(state, nowMs);
       if (state.isFinished) {
         const lastIndex = state.events.length - 1;
+        const shouldStart = state.settings.startTimerOnNext;
         return {
           ...state,
           currentIndex: lastIndex,
-          activeDurationSeconds: state.events[lastIndex].durationSeconds,
+          activeDurationSeconds: effectiveDurationForEvent(state.events[lastIndex]),
           accumulatedElapsedMs: 0,
-          startedAtMs: state.settings.startTimerOnNext ? nowMs : null,
+          startedAtMs: shouldStart ? nowMs : null,
+          currentEventStartedAtMs: shouldStart ? nowMs : null,
+          eventLogs,
           isFinished: false,
           updatedAtMs: nowMs,
         };
       }
       const prevIndex = Math.max(0, state.currentIndex - 1);
       const prevEvent = state.events[prevIndex];
+      const shouldStart = state.settings.startTimerOnNext;
       return {
         ...state,
         currentIndex: prevIndex,
-        activeDurationSeconds: prevEvent.durationSeconds,
+        activeDurationSeconds: effectiveDurationForEvent(prevEvent),
         accumulatedElapsedMs: 0,
-        startedAtMs: state.settings.startTimerOnNext ? nowMs : null,
+        startedAtMs: shouldStart ? nowMs : null,
+        currentEventStartedAtMs: shouldStart ? nowMs : null,
+        eventLogs,
         isFinished: false,
         updatedAtMs: nowMs,
       };
@@ -371,14 +651,20 @@ export function applyTimerAction(
 
     case 'SELECT_EVENT': {
       if (action.index < 0 || action.index >= state.events.length) return state;
+      const eventLogs = recordActiveEventLog(state, nowMs);
       const selected = state.events[action.index];
+      const shouldStart = action.forceStart ?? state.settings.startTimerOnNext;
       return {
         ...state,
         currentIndex: action.index,
-        activeDurationSeconds: selected.durationSeconds,
+        activeDurationSeconds: effectiveDurationForEvent(selected),
         accumulatedElapsedMs: 0,
-        startedAtMs: state.settings.startTimerOnNext ? nowMs : null,
+        startedAtMs: shouldStart ? nowMs : null,
+        currentEventStartedAtMs: shouldStart ? nowMs : null,
+        lastAutoTriggeredKey: action.autoTriggerKey ?? state.lastAutoTriggeredKey,
+        eventLogs,
         isFinished: false,
+        isBlackout: action.forceStart ? false : state.isBlackout,
         updatedAtMs: nowMs,
       };
     }
@@ -389,21 +675,35 @@ export function applyTimerAction(
       const elapsedSeconds = elapsedMs / 1000;
       const currentRemaining = state.activeDurationSeconds - elapsedSeconds;
 
+      let nextDuration: number;
+      let nextAccumulated = state.accumulatedElapsedMs;
+      let nextStartedAt = state.startedAtMs;
+
       if (action.deltaSeconds > 0 && currentRemaining <= 0) {
         // Recovering from overtime: set remaining cleanly to deltaSeconds
-        return {
-          ...state,
-          activeDurationSeconds: Math.ceil(elapsedSeconds) + action.deltaSeconds,
-          accumulatedElapsedMs: elapsedMs,
-          startedAtMs: state.startedAtMs !== null ? nowMs : null,
-          updatedAtMs: nowMs,
-        };
+        nextDuration = Math.ceil(elapsedSeconds) + action.deltaSeconds;
+        nextAccumulated = elapsedMs;
+        nextStartedAt = state.startedAtMs !== null ? nowMs : null;
+      } else {
+        nextDuration = Math.max(0, state.activeDurationSeconds + action.deltaSeconds);
       }
 
-      const nextDuration = Math.max(0, state.activeDurationSeconds + action.deltaSeconds);
+      const appliedDelta = nextDuration - state.activeDurationSeconds;
+      const events = state.events.map((evt, i) => {
+        if (i !== state.currentIndex) return evt;
+        const nextAdded = (evt.addedSeconds ?? 0) + appliedDelta;
+        return {
+          ...evt,
+          addedSeconds: nextAdded === 0 ? undefined : nextAdded,
+        };
+      });
+
       return {
         ...state,
+        events,
         activeDurationSeconds: nextDuration,
+        accumulatedElapsedMs: nextAccumulated,
+        startedAtMs: nextStartedAt,
         updatedAtMs: nowMs,
       };
     }
@@ -411,12 +711,16 @@ export function applyTimerAction(
     case 'ADD_EVENT': {
       const title = action.event.title.trim();
       if (!title || action.event.durationSeconds <= 0) return state;
+      const start24 = parseClockTimeTo24h(action.event.scheduledStartTime) ?? undefined;
+      const end24 = parseClockTimeTo24h(action.event.scheduledEndTime) ?? undefined;
       const newEvent: ProgramEvent = {
         id: action.event.id || generateEventId(),
         title,
         durationSeconds: Math.max(5, Math.round(action.event.durationSeconds)),
         speaker: action.event.speaker?.trim() || undefined,
         notes: action.event.notes?.trim() || undefined,
+        scheduledStartTime: start24,
+        scheduledEndTime: end24,
       };
       const events = [...state.events, newEvent];
       const wasEmpty = state.events.length === 0;
@@ -434,14 +738,28 @@ export function applyTimerAction(
       const idx = state.events.findIndex((e) => e.id === action.id);
       if (idx === -1) return state;
       const prev = state.events[idx];
+      const nextDuration =
+        action.patch.durationSeconds !== undefined
+          ? Math.max(5, Math.round(action.patch.durationSeconds))
+          : prev.durationSeconds;
+      const nextStart =
+        action.patch.scheduledStartTime !== undefined
+          ? parseClockTimeTo24h(action.patch.scheduledStartTime) ?? undefined
+          : prev.scheduledStartTime;
+      const nextEnd =
+        action.patch.scheduledEndTime !== undefined
+          ? parseClockTimeTo24h(action.patch.scheduledEndTime) ?? undefined
+          : prev.scheduledEndTime;
+
       const updated: ProgramEvent = {
         ...prev,
         ...action.patch,
         title: action.patch.title !== undefined ? action.patch.title.trim() || prev.title : prev.title,
-        durationSeconds:
-          action.patch.durationSeconds !== undefined
-            ? Math.max(5, Math.round(action.patch.durationSeconds))
-            : prev.durationSeconds,
+        durationSeconds: nextDuration,
+        scheduledStartTime: nextStart,
+        scheduledEndTime: nextEnd,
+        addedSeconds:
+          action.patch.durationSeconds !== undefined ? undefined : prev.addedSeconds,
       };
       const events = state.events.map((e, i) => (i === idx ? updated : e));
       const isCurrent = idx === state.currentIndex;
@@ -468,6 +786,7 @@ export function applyTimerAction(
           activeDurationSeconds: 0,
           accumulatedElapsedMs: 0,
           startedAtMs: null,
+          currentEventStartedAtMs: null,
           isFinished: false,
           updatedAtMs: nowMs,
         };
@@ -485,10 +804,11 @@ export function applyTimerAction(
         events,
         currentIndex: nextCurrentIndex,
         activeDurationSeconds: resetTimer
-          ? events[nextCurrentIndex].durationSeconds
+          ? effectiveDurationForEvent(events[nextCurrentIndex])
           : state.activeDurationSeconds,
         accumulatedElapsedMs: resetTimer ? 0 : state.accumulatedElapsedMs,
         startedAtMs: resetTimer ? null : state.startedAtMs,
+        currentEventStartedAtMs: resetTimer ? null : state.currentEventStartedAtMs,
         updatedAtMs: nowMs,
       };
     }
@@ -533,6 +853,9 @@ export function applyTimerAction(
           id: e.id || generateEventId(),
           title: e.title.trim(),
           durationSeconds: Math.max(5, Math.round(e.durationSeconds)),
+          scheduledStartTime: parseClockTimeTo24h(e.scheduledStartTime) ?? undefined,
+          scheduledEndTime: parseClockTimeTo24h(e.scheduledEndTime) ?? undefined,
+          addedSeconds: undefined,
         }));
       return {
         ...state,
@@ -541,28 +864,40 @@ export function applyTimerAction(
         activeDurationSeconds: valid[0]?.durationSeconds ?? 0,
         accumulatedElapsedMs: 0,
         startedAtMs: null,
+        currentEventStartedAtMs: null,
+        lastAutoTriggeredKey: null,
+        eventLogs: [],
         isFinished: false,
         updatedAtMs: nowMs,
       };
     }
 
     case 'FINISH_SERVICE': {
+      const eventLogs = recordActiveEventLog(state, nowMs);
       return {
         ...state,
         startedAtMs: null,
+        accumulatedElapsedMs: 0,
+        currentEventStartedAtMs: null,
+        eventLogs,
         isFinished: true,
         updatedAtMs: nowMs,
       };
     }
 
     case 'RESTART_SERVICE': {
-      const first = state.events[0];
+      const cleanedEvents = state.events.map((e) => ({ ...e, addedSeconds: undefined }));
+      const first = cleanedEvents[0];
       return {
         ...state,
+        events: cleanedEvents,
         currentIndex: 0,
         activeDurationSeconds: first ? first.durationSeconds : 0,
         accumulatedElapsedMs: 0,
         startedAtMs: null,
+        currentEventStartedAtMs: null,
+        lastAutoTriggeredKey: null,
+        eventLogs: [],
         isFinished: false,
         isBlackout: false,
         updatedAtMs: nowMs,
@@ -611,6 +946,9 @@ export function parseDurationInput(raw: string | number): number | null {
   const trimmed = raw.trim().toLowerCase();
   if (!trimmed) return null;
 
+  // Reject AM/PM clock timestamps — those are wall-clock times, not durations
+  if (/\b(am|pm|a\.m\.|p\.m\.)\b/i.test(trimmed)) return null;
+
   // HH:MM:SS or MM:SS
   if (/^\d{1,3}:\d{1,2}(:\d{1,2})?$/.test(trimmed)) {
     const parts = trimmed.split(':').map(Number);
@@ -653,10 +991,76 @@ export function parseDurationInput(raw: string | number): number | null {
   return null;
 }
 
+function cleanMarkup(text: string): string {
+  return text.replace(/\*+/g, '').replace(/_+/g, '').replace(/\s+/g, ' ').trim();
+}
+
+const TIME_RANGE_REGEX =
+  /(\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.))\s*[-–—to]+\s*(\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.))/i;
+const SINGLE_TIME_REGEX = /(\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.))/i;
+
+function extractTimeframe(line: string): {
+  start24?: string;
+  end24?: string;
+  cleanedLine: string;
+} {
+  const rangeMatch = line.match(TIME_RANGE_REGEX);
+  if (rangeMatch) {
+    const start24 = parseClockTimeTo24h(rangeMatch[1]) ?? undefined;
+    const end24 = parseClockTimeTo24h(rangeMatch[2]) ?? undefined;
+    const cleanedLine = line
+      .replace(rangeMatch[0], ' ')
+      .replace(/\(\s*\)/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/^[-–—|,:]+\s*|\s*[-–—|,:]+$/g, '')
+      .trim();
+    return { start24, end24, cleanedLine };
+  }
+  const singleMatch = line.match(SINGLE_TIME_REGEX);
+  if (singleMatch) {
+    const start24 = parseClockTimeTo24h(singleMatch[1]) ?? undefined;
+    const cleanedLine = line
+      .replace(singleMatch[0], ' ')
+      .replace(/\(\s*\)/g, ' ')
+      .replace(/\s{2,}/g, ' ')
+      .replace(/^[-–—|,:]+\s*|\s*[-–—|,:]+$/g, '')
+      .trim();
+    return { start24, cleanedLine };
+  }
+  return { cleanedLine: line };
+}
+
+function splitTitleAndSpeaker(text: string): { title: string; speaker?: string } {
+  const cleaned = cleanMarkup(text);
+  const colonIdx = cleaned.indexOf(':');
+  if (colonIdx > 1 && colonIdx < cleaned.length - 1) {
+    return {
+      title: cleaned.slice(0, colonIdx).trim(),
+      speaker: cleaned.slice(colonIdx + 1).trim() || undefined,
+    };
+  }
+  return { title: cleaned };
+}
+
 function coerceJsonItem(item: Record<string, unknown>, index: number): ProgramEvent | null {
   const titleVal =
     item.title ?? item.name ?? item.event ?? item.label ?? item.segment ?? item.item;
   if (typeof titleVal !== 'string' || !titleVal.trim()) return null;
+
+  let start24 =
+    parseClockTimeTo24h(
+      String(item.scheduledStartTime ?? item.startTime ?? item.start ?? ''),
+    ) ?? undefined;
+  let end24 =
+    parseClockTimeTo24h(
+      String(item.scheduledEndTime ?? item.endTime ?? item.end ?? ''),
+    ) ?? undefined;
+
+  if (typeof item.timeframe === 'string') {
+    const tf = extractTimeframe(item.timeframe);
+    start24 = start24 ?? tf.start24;
+    end24 = end24 ?? tf.end24;
+  }
 
   let durationSeconds: number | null = null;
   if (typeof item.durationSeconds === 'number') {
@@ -666,10 +1070,6 @@ function coerceJsonItem(item: Record<string, unknown>, index: number): ProgramEv
   } else if (typeof item.minutes === 'number') {
     durationSeconds = Math.round(item.minutes * 60);
   } else if (typeof item.duration === 'number') {
-    // Heuristic: if >= 60 or explicitly small? Usually JSON durations in minutes if <= 120, or seconds if > 120?
-    // Wait: if someone writes duration: 300 in seconds vs duration: 15 in minutes:
-    // Better check explicit keys first; for generic `duration`, numbers <= 90 are likely minutes unless `unit: 'seconds'`, wait—let's check!
-    // Actually if duration is a string ("15:00" or "15m"), parseDurationInput handles it. If numeric `duration`, treat <= 90 as minutes? No, wait: 45 seconds could be 45. Standard convention in JSON APIs for timers is seconds if > 60 or minutes if durationMinutes. Let's support `durationMinutes` and treat numeric `duration` as seconds if >= 60 else seconds? Wait: if someone exports JSON from our app, our app uses `durationSeconds`. If someone writes `{ "title": "Sermon", "duration": "35:00" }`, string works cleanly. If numeric `duration`, let's check `durationMinutes` first, then `duration` (if integer >= 30? Let's treat `duration` number as seconds if >= 60 or if `durationSeconds` isn't present—wait: what if someone writes `{ "title": "Prayer", "duration": 5 }` intending 5 minutes? Let's check unit hint or document clearly in the Importer placeholder!).
     durationSeconds = item.duration > 180 ? Math.round(item.duration) : Math.round(item.duration * 60);
   } else if (typeof item.durationMinutes === 'number') {
     durationSeconds = Math.round(item.durationMinutes * 60);
@@ -683,6 +1083,12 @@ function coerceJsonItem(item: Record<string, unknown>, index: number): ProgramEv
     durationSeconds = parseDurationInput(item.length);
   }
 
+  if (!durationSeconds && start24 && end24) {
+    durationSeconds = computeDurationFromTimeframe(start24, end24);
+  }
+  if (!durationSeconds && start24) {
+    durationSeconds = 300;
+  }
   if (!durationSeconds || durationSeconds <= 0) return null;
 
   const speakerVal = item.speaker ?? item.leader ?? item.lead ?? item.presenter;
@@ -690,10 +1096,12 @@ function coerceJsonItem(item: Record<string, unknown>, index: number): ProgramEv
 
   return {
     id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : `imp-${index}-${Date.now().toString(36)}`,
-    title: titleVal.trim(),
+    title: cleanMarkup(titleVal),
     durationSeconds,
-    speaker: typeof speakerVal === 'string' && speakerVal.trim() ? speakerVal.trim() : undefined,
+    speaker: typeof speakerVal === 'string' && speakerVal.trim() ? cleanMarkup(speakerVal) : undefined,
     notes: typeof notesVal === 'string' && notesVal.trim() ? notesVal.trim() : undefined,
+    scheduledStartTime: start24,
+    scheduledEndTime: end24,
   };
 }
 
@@ -707,7 +1115,7 @@ export interface ImportParseResult {
 export function parseProgramImport(rawText: string): ImportParseResult {
   const trimmed = rawText.trim();
   if (!trimmed) {
-    return { events: [], detectedFormat: 'text', errors: ['Paste or upload a program first.'] };
+    return { events: [], detectedFormat: 'text', errors: [] };
   }
 
   // 1. Try JSON first
@@ -739,7 +1147,7 @@ export function parseProgramImport(rawText: string): ImportParseResult {
         return {
           events: [],
           detectedFormat: 'json',
-          errors: ['Valid JSON was detected, but no events with a title and duration were found.'],
+          errors: ['Valid JSON was detected, but no events with a title and duration or time were found.'],
         };
       }
       return { events, detectedFormat: 'json', churchName, errors: [] };
@@ -768,19 +1176,31 @@ export function parseProgramImport(rawText: string): ImportParseResult {
       if (
         idx === 0 &&
         /title|event|segment|name/i.test(cols[0]) &&
-        /duration|time|min/i.test(cols[1] || '')
+        /duration|time|min|start/i.test(cols[1] || '')
       ) {
         return; // header row
       }
-      const title = cols[0];
-      const dur = parseDurationInput(cols[1] || '');
-      if (title && dur) {
+      const title = cleanMarkup(cols[0] || '');
+      const col1 = cols[1] || '';
+      const dur = parseDurationInput(col1);
+      const tf = extractTimeframe(col1);
+      const startCol = cols[3] ? extractTimeframe(cols[3]) : null;
+      const start24 = tf.start24 ?? startCol?.start24;
+      const end24 = tf.end24 ?? startCol?.end24;
+      const computedDur =
+        dur ??
+        (start24 && end24 ? computeDurationFromTimeframe(start24, end24) : null) ??
+        (start24 ? 300 : null);
+
+      if (title && computedDur) {
         events.push({
           id: `csv-${idx}-${Date.now().toString(36)}`,
           title,
-          durationSeconds: dur,
-          speaker: cols[2] || undefined,
-          notes: cols[3] || undefined,
+          durationSeconds: computedDur,
+          speaker: cols[2] ? cleanMarkup(cols[2]) : undefined,
+          notes: cols[4] || undefined,
+          scheduledStartTime: start24,
+          scheduledEndTime: end24,
         });
       } else {
         errors.push(`Line ${idx + 1}: Could not read "${line}"`);
@@ -792,11 +1212,7 @@ export function parseProgramImport(rawText: string): ImportParseResult {
     }
   }
 
-  // 3. Flexible plain text / pipe / dash / parenthetical lines
-  // Examples:
-  // "Welcome & Prayer - 5:00"
-  // "Worship | 20m | Worship Team"
-  // "09:00 Sermon (35m) - Pastor John"
+  // 3. Flexible plain text / pipe / dash / parenthetical / AM-PM church outline lines
   const events: ProgramEvent[] = [];
   const errors: string[] = [];
 
@@ -804,17 +1220,76 @@ export function parseProgramImport(rawText: string): ImportParseResult {
     const line = rawLine.replace(/^[-*•\d.)]+\s*/, '').trim();
     if (!line) return;
 
-    // Pipe-delimited: Title | Duration | Speaker
+    // Pipe-delimited: Title | Duration (or Timeframe) | Speaker | Optional Start Time
     if (line.includes('|')) {
       const parts = line.split('|').map((p) => p.trim());
-      const title = parts[0];
-      const dur = parseDurationInput(parts[1] || '');
-      if (title && dur) {
+      const title = cleanMarkup(parts[0] || '');
+      const durDirect = parseDurationInput(parts[1] || '');
+      const tf = extractTimeframe(parts[1] || '');
+      const extraTf = parts[3] ? extractTimeframe(parts[3]) : null;
+      const start24 = tf.start24 ?? extraTf?.start24;
+      const end24 = tf.end24 ?? extraTf?.end24;
+      const computedDur =
+        durDirect ??
+        (start24 && end24 ? computeDurationFromTimeframe(start24, end24) : null) ??
+        (start24 ? 300 : null);
+
+      if (title && computedDur) {
         events.push({
           id: `txt-${idx}-${Date.now().toString(36)}`,
           title,
-          durationSeconds: dur,
-          speaker: parts[2] || undefined,
+          durationSeconds: computedDur,
+          speaker: parts[2] ? cleanMarkup(parts[2]) : undefined,
+          scheduledStartTime: start24,
+          scheduledEndTime: end24,
+        });
+        return;
+      }
+    }
+
+    // Check for AM/PM timeframe anywhere in the line
+    const tfInfo = extractTimeframe(line);
+    if (tfInfo.start24) {
+      let remaining = tfInfo.cleanedLine;
+      let dur = tfInfo.end24 ? computeDurationFromTimeframe(tfInfo.start24, tfInfo.end24) : null;
+
+      // Also check if an explicit duration like (15m) or - 15:00 exists in the rest of the line
+      const parenDurMatch = remaining.match(/\(([^)]+)\)/);
+      if (parenDurMatch) {
+        const maybeDur = parseDurationInput(parenDurMatch[1]);
+        if (maybeDur) {
+          dur = maybeDur;
+          remaining = remaining.replace(parenDurMatch[0], ' ').trim();
+        }
+      }
+
+      const dashParts = remaining.split(/\s+[-–—]\s+/).map((p) => p.trim()).filter(Boolean);
+      let title = remaining;
+      let speaker: string | undefined;
+
+      if (dashParts.length >= 2) {
+        const maybeDur = parseDurationInput(dashParts[dashParts.length - 1]);
+        if (maybeDur) {
+          dur = maybeDur;
+          dashParts.pop();
+        }
+        const split = splitTitleAndSpeaker(dashParts[0]);
+        title = split.title;
+        speaker = dashParts[1] ? cleanMarkup(dashParts[1]) : split.speaker;
+      } else {
+        const split = splitTitleAndSpeaker(remaining);
+        title = split.title;
+        speaker = split.speaker;
+      }
+
+      if (title) {
+        events.push({
+          id: `txt-${idx}-${Date.now().toString(36)}`,
+          title,
+          durationSeconds: dur ?? 300,
+          speaker,
+          scheduledStartTime: tfInfo.start24,
+          scheduledEndTime: tfInfo.end24,
         });
         return;
       }
@@ -827,9 +1302,9 @@ export function parseProgramImport(rawText: string): ImportParseResult {
       if (dur) {
         events.push({
           id: `txt-${idx}-${Date.now().toString(36)}`,
-          title: parenMatch[1].trim(),
+          title: cleanMarkup(parenMatch[1]),
           durationSeconds: dur,
-          speaker: parenMatch[3]?.trim() || undefined,
+          speaker: parenMatch[3] ? cleanMarkup(parenMatch[3]) : undefined,
         });
         return;
       }
@@ -842,18 +1317,17 @@ export function parseProgramImport(rawText: string): ImportParseResult {
       if (dur) {
         events.push({
           id: `txt-${idx}-${Date.now().toString(36)}`,
-          title: dashMatch[1].trim(),
+          title: cleanMarkup(dashMatch[1]),
           durationSeconds: dur,
-          speaker: dashMatch[3]?.trim() || undefined,
+          speaker: dashMatch[3] ? cleanMarkup(dashMatch[3]) : undefined,
         });
         return;
       }
-      // Or "09:00 - Opening Prayer - 5m"
       const durLast = dashMatch[3] ? parseDurationInput(dashMatch[3]) : null;
       if (durLast) {
         events.push({
           id: `txt-${idx}-${Date.now().toString(36)}`,
-          title: dashMatch[2].trim(),
+          title: cleanMarkup(dashMatch[2]),
           durationSeconds: durLast,
         });
         return;
@@ -861,21 +1335,38 @@ export function parseProgramImport(rawText: string): ImportParseResult {
     }
 
     // Trailing duration token: "Sermon 35m" or "Worship 15:00"
-    const trailingMatch = line.match(/^(.+?)\s+(\d{1,3}:\d{2}(?::\d{2})?|\d+\s*(?:h|hr|hrs|m|min|mins|s|sec|secs))$/i);
+    const trailingMatch = line.match(
+      /^(.+?)\s+(\d{1,3}:\d{2}(?::\d{2})?|\d+\s*(?:h|hr|hrs|m|min|mins|s|sec|secs))$/i,
+    );
     if (trailingMatch) {
       const dur = parseDurationInput(trailingMatch[2]);
       if (dur) {
+        const split = splitTitleAndSpeaker(trailingMatch[1]);
         events.push({
           id: `txt-${idx}-${Date.now().toString(36)}`,
-          title: trailingMatch[1].trim(),
+          title: split.title,
           durationSeconds: dur,
+          speaker: split.speaker,
         });
         return;
       }
     }
 
-    errors.push(`Line ${idx + 1}: Could not find a duration in "${rawLine}"`);
+    errors.push(`Line ${idx + 1}: Could not find a duration or time in "${rawLine}"`);
   });
+
+  // Fill in missing durations from the next event's start time when consecutive start times exist
+  for (let i = 0; i < events.length - 1; i += 1) {
+    const cur = events[i];
+    const nxt = events[i + 1];
+    if (cur.scheduledStartTime && !cur.scheduledEndTime && nxt.scheduledStartTime) {
+      const inferred = computeDurationFromTimeframe(cur.scheduledStartTime, nxt.scheduledStartTime);
+      if (inferred && inferred > 0) {
+        cur.durationSeconds = inferred;
+        cur.scheduledEndTime = nxt.scheduledStartTime;
+      }
+    }
+  }
 
   return {
     events,
