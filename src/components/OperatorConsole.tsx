@@ -323,12 +323,16 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
       <header className="bg-[var(--ctp-surface)] border-b border-[var(--ctp-border)] px-6 py-3.5">
         <div className="max-w-[1440px] mx-auto flex items-center justify-between gap-8">
           {/* Zone 1: Brand Wordmark */}
-          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+          <a
+            href="/"
+            aria-label="Church Timer Pro Home"
+            className="flex items-center gap-2.5 whitespace-nowrap shrink-0 hover:opacity-80 transition-opacity cursor-pointer"
+          >
             <ChurchTimerLogo size={32} />
             <span className="font-display text-lg font-bold tracking-tight text-[var(--ctp-text)]">
               Church Timer Pro
             </span>
-          </div>
+          </a>
 
           {/* Zone 2: Clean Single-Line Nav Links */}
           <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-[var(--ctp-text-muted)]">
@@ -1247,7 +1251,13 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
       {/* Quiet Attribution Footer */}
       <footer className="border-t border-[var(--ctp-border)] bg-[var(--ctp-surface)] px-6 pt-3.5 pb-16 sm:pb-3.5 text-xs text-[var(--ctp-text-muted)]">
         <div className="max-w-[1440px] mx-auto flex flex-wrap items-center justify-between gap-3 sm:pr-36">
-          <span>Church Timer Pro</span>
+          <a
+            href="/"
+            aria-label="Church Timer Pro Home"
+            className="hover:text-[var(--ctp-text)] hover:underline transition-colors cursor-pointer"
+          >
+            Church Timer Pro
+          </a>
           <div className="flex flex-wrap items-center gap-3">
             <a
               href="https://flutterwave.com/donate/ze6tj57ds85t"

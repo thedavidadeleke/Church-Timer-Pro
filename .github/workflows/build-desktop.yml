@@ -48,6 +48,9 @@ jobs:
       - name: Build web & server bundles
         run: npm run build:desktop
 
+      - name: Verify desktop app icons
+        run: node -e "const fs=require('fs'); for (const p of ['build/icon.png','build/icon.ico']) { if (!fs.existsSync(p)) { console.error('Missing icon:', p); process.exit(1); } console.log('Found icon:', p, fs.statSync(p).size, 'bytes'); }"
+
       - name: Package macOS DMG
         if: matrix.platform == 'mac'
         run: npx electron-builder --mac --config electron-builder.json --publish never

@@ -11,6 +11,7 @@
     "dist-server/**/*",
     "electron/**/*",
     "build/icon.png",
+    "build/icon.ico",
     "package.json",
     "!node_modules/{@rolldown,rolldown,lightningcss,vite,@vitejs,@tailwindcss}/**/*"
   ],
@@ -26,10 +27,11 @@
     ]
   },
   "dmg": {
-    "title": "Church Timer Pro"
+    "title": "Church Timer Pro",
+    "icon": "build/icon.png"
   },
   "win": {
-    "icon": "build/icon.png",
+    "icon": "build/icon.ico",
     "target": [
       {
         "target": "nsis",
@@ -39,6 +41,9 @@
   },
   "nsis": {
     "oneClick": false,
-    "allowToChangeInstallationDirectory": true
+    "allowToChangeInstallationDirectory": true,
+    "installerIcon": "build/icon.ico",
+    "uninstallerIcon": "build/icon.ico",
+    "installerHeaderIcon": "build/icon.ico"
   }
 }

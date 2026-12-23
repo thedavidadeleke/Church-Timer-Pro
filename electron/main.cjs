@@ -9,6 +9,11 @@ let mainWindow = null;
 let serverHandle = null;
 let activeOrigin = 'http://localhost:3000';
 
+function getAppIconPath() {
+  const iconFile = process.platform === 'win32' ? 'icon.ico' : 'icon.png';
+  return path.join(__dirname, '..', 'build', iconFile);
+}
+
 async function bootBackendServer() {
   const serverModuleUrl = pathToFileURL(path.join(__dirname, '..', 'dist-server', 'server.mjs')).href;
   const { startServer } = await import(serverModuleUrl);
@@ -45,7 +50,7 @@ function createStageWindow(targetUrl) {
     title: 'Church Timer Pro — Pulpit Screen',
     autoHideMenuBar: true,
     backgroundColor: '#000000',
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    icon: getAppIconPath(),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
@@ -71,7 +76,7 @@ function attachWindowNavigationHandlers(win) {
             height: 780,
             title: 'Church Timer Pro',
             autoHideMenuBar: true,
-            icon: path.join(__dirname, '..', 'build', 'icon.png'),
+            icon: getAppIconPath(),
             webPreferences: {
               contextIsolation: true,
               nodeIntegration: false,
@@ -104,7 +109,7 @@ function createMainWindow() {
     minHeight: 700,
     title: 'Church Timer Pro',
     backgroundColor: '#060A13',
-    icon: path.join(__dirname, '..', 'build', 'icon.png'),
+    icon: getAppIconPath(),
     webPreferences: {
       contextIsolation: true,
       nodeIntegration: false,
