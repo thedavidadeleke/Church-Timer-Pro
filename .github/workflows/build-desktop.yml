@@ -6,11 +6,11 @@ on:
       macos_runner:
         description: 'macOS runner pool (switch if a pool is busy)'
         type: choice
-        default: 'macos-15'
+        default: 'macos-15-intel'
         options:
+          - macos-15-intel
           - macos-15
           - macos-latest
-          - macos-15-intel
   push:
     branches: [main, master]
 
@@ -20,7 +20,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ${{ inputs.macos_runner || 'macos-15' }}
+          - os: ${{ inputs.macos_runner || 'macos-15-intel' }}
             platform: mac
             artifact_name: Church-Timer-Pro-macOS-DMG
           - os: windows-latest
@@ -48,8 +48,8 @@ jobs:
       - name: Build web & server bundles
         run: npm run build:desktop
 
-      - name: Verify desktop app icons
-        run: node -e "const fs=require('fs'); for (const p of ['build/icon.png','build/icon.ico']) { if (!fs.existsSync(p)) { console.error('Missing icon:', p); process.exit(1); } console.log('Found icon:', p, fs.statSync(p).size, 'bytes'); }"
+      - name: Generate & verify desktop app icons
+        run: node scripts/generate-icons.mjs --force && node -e "const fs=require('fs'); for (const p of ['build/icon.png','build/icon.ico']) { if (!fs.existsSync(p)) { console.error('Missing icon:', p); process.exit(1); } console.log('Found icon:', p, fs.statSync(p).size, 'bytes'); }"
 
       - name: Package macOS DMG
         if: matrix.platform == 'mac'
