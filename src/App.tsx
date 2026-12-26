@@ -7,9 +7,38 @@ import { ServiceReportModal } from './components/ServiceReportModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SplashScreen } from './components/SplashScreen';
 import { StageDisplay } from './components/StageDisplay';
-import { useTimerSync, type ClientRole } from './hooks/useTimerSync';
+import { STORAGE_KEY_PREFIX, useTimerSync, type ClientRole } from './hooks/useTimerSync';
+import {
+  LEGACY_SHARED_SESSION_ID,
+  resolveInitialSessionId,
+  sanitizeSessionCode,
+} from './utils/timerLogic';
 
 const ACTIVE_SESSION_KEY = 'church-timer-pro:active-session';
+
+function migrateLegacyStateIfPresent(targetSessionId: string) {
+  try {
+    const targetKey = `${STORAGE_KEY_PREFIX}${targetSessionId}`;
+    if (localStorage.getItem(targetKey)) return;
+
+    const legacyRaw = localStorage.getItem(`${STORAGE_KEY_PREFIX}${LEGACY_SHARED_SESSION_ID}`);
+    if (!legacyRaw) return;
+
+    const parsed = JSON.parse(legacyRaw) as Record<string, unknown>;
+    if (!parsed || !Array.isArray(parsed.events) || !parsed.settings) return;
+
+    localStorage.setItem(
+      targetKey,
+      JSON.stringify({
+        ...parsed,
+        sessionId: targetSessionId,
+        updatedAtMs: Date.now(),
+      }),
+    );
+  } catch {
+    // Ignore storage or JSON errors
+  }
+}
 
 function getInitialRouteParams() {
   const params = new URLSearchParams(window.location.search);
@@ -19,22 +48,33 @@ function getInitialRouteParams() {
   const role: ClientRole =
     viewParam === 'stage' ? 'stage' : viewParam === 'remote' ? 'remote' : 'console';
 
-  let sessionId = (params.get('session') || '').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
-  if (!sessionId) {
-    try {
-      sessionId = localStorage.getItem(ACTIVE_SESSION_KEY) || 'SUNDAY-MAIN';
-    } catch {
-      sessionId = 'SUNDAY-MAIN';
+  const rawUrlSession = params.get('session');
+  let storedSession: string | null = null;
+  try {
+    storedSession = localStorage.getItem(ACTIVE_SESSION_KEY);
+  } catch {
+    storedSession = null;
+  }
+
+  const resolved = resolveInitialSessionId({
+    urlSession: rawUrlSession,
+    storedSession,
+    role,
+  });
+
+  if (resolved.shouldPersist) {
+    const hasExplicitUrlSession = Boolean(sanitizeSessionCode(rawUrlSession));
+    if (!hasExplicitUrlSession && (resolved.shouldMigrateLegacy || !storedSession)) {
+      migrateLegacyStateIfPresent(resolved.sessionId);
     }
-  } else {
     try {
-      localStorage.setItem(ACTIVE_SESSION_KEY, sessionId);
+      localStorage.setItem(ACTIVE_SESSION_KEY, resolved.sessionId);
     } catch {
       // Ignore storage error
     }
   }
 
-  return { role, sessionId, autostart };
+  return { role, sessionId: resolved.sessionId, autostart };
 }
 
 export default function App() {
@@ -80,7 +120,7 @@ export default function App() {
   }, [consoleTheme, timerFont]);
 
   const handleChangeSessionId = (nextRaw: string) => {
-    const cleaned = nextRaw.toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 24);
+    const cleaned = sanitizeSessionCode(nextRaw);
     if (!cleaned) return;
     try {
       localStorage.setItem(ACTIVE_SESSION_KEY, cleaned);

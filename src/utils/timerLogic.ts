@@ -108,8 +108,76 @@ export const SAMPLE_EVENTS: ProgramEvent[] = [
   },
 ];
 
+export const LEGACY_SHARED_SESSION_ID = 'SUNDAY-MAIN';
+export const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+export function sanitizeSessionCode(raw: string | null | undefined): string {
+  return (raw || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]/g, '')
+    .slice(0, 24);
+}
+
+export function generatePrivateRoomCode(length = 8): string {
+  const bytes = new Uint8Array(length);
+  if (globalThis.crypto && typeof globalThis.crypto.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let suffix = '';
+  for (let i = 0; i < length; i += 1) {
+    suffix += ROOM_CODE_ALPHABET[bytes[i] % ROOM_CODE_ALPHABET.length];
+  }
+  return `CTP-${suffix}`;
+}
+
+export interface SessionResolutionInput {
+  urlSession?: string | null;
+  storedSession?: string | null;
+  role: 'console' | 'stage' | 'remote';
+  generateId?: () => string;
+}
+
+export interface SessionResolutionResult {
+  sessionId: string;
+  shouldPersist: boolean;
+  shouldMigrateLegacy: boolean;
+}
+
+export function resolveInitialSessionId(
+  input: SessionResolutionInput,
+): SessionResolutionResult {
+  const generateId = input.generateId ?? (() => generatePrivateRoomCode());
+  const urlSession = sanitizeSessionCode(input.urlSession);
+  if (urlSession) {
+    return {
+      sessionId: urlSession,
+      shouldPersist: input.role === 'console',
+      shouldMigrateLegacy: false,
+    };
+  }
+
+  const storedSession = sanitizeSessionCode(input.storedSession);
+  if (storedSession && storedSession !== LEGACY_SHARED_SESSION_ID) {
+    return {
+      sessionId: storedSession,
+      shouldPersist: false,
+      shouldMigrateLegacy: false,
+    };
+  }
+
+  return {
+    sessionId: generateId(),
+    shouldPersist: input.role === 'console',
+    shouldMigrateLegacy: input.role === 'console' && storedSession === LEGACY_SHARED_SESSION_ID,
+  };
+}
+
 export function createInitialTimerState(
-  sessionId = 'SUNDAY-MAIN',
+  sessionId: string = generatePrivateRoomCode(),
   nowMs: number = Date.now(),
 ): TimerState {
   return {

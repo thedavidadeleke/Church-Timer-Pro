@@ -9,7 +9,9 @@ import type { TimerAction, TimerState } from './src/types/timer.ts';
 import {
   applyTimerAction,
   createInitialTimerState,
+  generatePrivateRoomCode,
   normalizeLegacyChurchSettings,
+  sanitizeSessionCode,
 } from './src/utils/timerLogic.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -31,12 +33,12 @@ interface SessionRoom {
 
 const rooms = new Map<string, SessionRoom>();
 
-function sanitizeSessionId(raw: string | undefined): string {
-  const cleaned = (raw || 'SUNDAY-MAIN')
-    .toUpperCase()
-    .replace(/[^A-Z0-9_-]/g, '')
-    .slice(0, 24);
-  return cleaned || 'SUNDAY-MAIN';
+function generateUniqueServerRoomCode(): string {
+  for (let i = 0; i < 10; i += 1) {
+    const candidate = generatePrivateRoomCode();
+    if (!rooms.has(candidate)) return candidate;
+  }
+  return `${generatePrivateRoomCode()}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
 }
 
 function getOrCreateRoom(sessionId: string): SessionRoom {
@@ -277,7 +279,11 @@ export async function startServer(options: StartServerOptions = {}) {
   });
 
   app.get('/api/session/:id', (req, res) => {
-    const sessionId = sanitizeSessionId(req.params.id);
+    const sessionId = sanitizeSessionCode(req.params.id);
+    if (!sessionId) {
+      res.status(400).json({ error: 'Valid session ID is required.' });
+      return;
+    }
     const room = getOrCreateRoom(sessionId);
     res.json({
       state: room.state,
@@ -390,7 +396,8 @@ export async function startServer(options: StartServerOptions = {}) {
 
   wss.on('connection', (ws, req) => {
     const url = new URL(req.url || '/ws', 'http://localhost:3000');
-    const sessionId = sanitizeSessionId(url.searchParams.get('session') || undefined);
+    const sessionId =
+      sanitizeSessionCode(url.searchParams.get('session')) || generateUniqueServerRoomCode();
     const rawRole = url.searchParams.get('role');
     const role: ClientRole =
       rawRole === 'stage' || rawRole === 'remote' ? rawRole : 'console';

@@ -13,9 +13,13 @@ import {
   formatElapsedOvertime,
   formatEventTimeframe,
   formatTimeAmPm,
+  generatePrivateRoomCode,
+  LEGACY_SHARED_SESSION_ID,
   parseClockTimeTo24h,
   parseDurationInput,
   parseProgramImport,
+  resolveInitialSessionId,
+  sanitizeSessionCode,
 } from './timerLogic';
 import { shouldTriggerZeroChime } from './chimeAudio';
 
@@ -338,3 +342,108 @@ test('shouldTriggerZeroChime alerts once when running timer hits 00:00', () => {
     false,
   );
 });
+
+test('generatePrivateRoomCode creates unique unambiguous CTP codes and never SUNDAY-MAIN', () => {
+  const seen = new Set<string>();
+  for (let i = 0; i < 50; i += 1) {
+    const code = generatePrivateRoomCode();
+    assert.match(code, /^CTP-[A-HJ-NP-Z2-9]{8}$/);
+    assert.notEqual(code, LEGACY_SHARED_SESSION_ID);
+    assert.equal(seen.has(code), false);
+    seen.add(code);
+  }
+  assert.equal(sanitizeSessionCode('  ctp-ab12!@#  '), 'CTP-AB12');
+  assert.equal(sanitizeSessionCode(''), '');
+});
+
+test('resolveInitialSessionId isolates visitors, migrates legacy room, and protects console room from remote links', () => {
+  let seq = 0;
+  const makeId = () => `CTP-TEST000${++seq}`;
+
+  // New visitor with no URL or storage -> fresh private room, persisted
+  const fresh = resolveInitialSessionId({
+    urlSession: null,
+    storedSession: null,
+    role: 'console',
+    generateId: makeId,
+  });
+  assert.deepEqual(fresh, {
+    sessionId: 'CTP-TEST0001',
+    shouldPersist: true,
+    shouldMigrateLegacy: false,
+  });
+
+  // Second new visitor -> different private room
+  const second = resolveInitialSessionId({
+    urlSession: null,
+    storedSession: null,
+    role: 'console',
+    generateId: makeId,
+  });
+  assert.notEqual(second.sessionId, fresh.sessionId);
+
+  // Returning visitor with custom stored room -> reuses it
+  const returning = resolveInitialSessionId({
+    urlSession: null,
+    storedSession: 'CTP-SAVED123',
+    role: 'console',
+    generateId: makeId,
+  });
+  assert.deepEqual(returning, {
+    sessionId: 'CTP-SAVED123',
+    shouldPersist: false,
+    shouldMigrateLegacy: false,
+  });
+
+  // Legacy SUNDAY-MAIN stored -> migrates to fresh private room
+  const legacy = resolveInitialSessionId({
+    urlSession: null,
+    storedSession: 'SUNDAY-MAIN',
+    role: 'console',
+    generateId: makeId,
+  });
+  assert.deepEqual(legacy, {
+    sessionId: 'CTP-TEST0003',
+    shouldPersist: true,
+    shouldMigrateLegacy: true,
+  });
+
+  // Opening a friend's remote/stage link -> joins friend's room WITHOUT overwriting saved console room
+  const remoteLink = resolveInitialSessionId({
+    urlSession: 'friend-room',
+    storedSession: 'CTP-SAVED123',
+    role: 'remote',
+    generateId: makeId,
+  });
+  assert.deepEqual(remoteLink, {
+    sessionId: 'FRIEND-ROOM',
+    shouldPersist: false,
+    shouldMigrateLegacy: false,
+  });
+
+  const stageLink = resolveInitialSessionId({
+    urlSession: 'friend-stage',
+    storedSession: 'CTP-SAVED123',
+    role: 'stage',
+    generateId: makeId,
+  });
+  assert.deepEqual(stageLink, {
+    sessionId: 'FRIEND-STAGE',
+    shouldPersist: false,
+    shouldMigrateLegacy: false,
+  });
+
+  // Opening explicit ?session= on console -> adopts and persists it
+  const consoleLink = resolveInitialSessionId({
+    urlSession: 'my-second-laptop',
+    storedSession: null,
+    role: 'console',
+    generateId: makeId,
+  });
+  assert.deepEqual(consoleLink, {
+    sessionId: 'MY-SECOND-LAPTOP',
+    shouldPersist: true,
+    shouldMigrateLegacy: false,
+  });
+});
+

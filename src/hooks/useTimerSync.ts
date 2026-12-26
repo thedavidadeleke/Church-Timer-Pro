@@ -17,7 +17,7 @@ export interface PresenceInfo {
   remotes: number;
 }
 
-const STORAGE_KEY_PREFIX = 'church-timer-pro:v1:';
+export const STORAGE_KEY_PREFIX = 'church-timer-pro:v1:';
 
 function loadPersistedState(sessionId: string): TimerState | null {
   try {

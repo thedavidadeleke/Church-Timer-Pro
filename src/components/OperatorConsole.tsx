@@ -801,7 +801,7 @@ export const OperatorConsole: React.FC<OperatorConsoleProps> = ({
                     value={customSessionInput}
                     onChange={(e) => setCustomSessionInput(e.target.value.toUpperCase())}
                     className="flex-1 min-w-0 px-3 py-1.5 rounded-lg border border-[var(--ctp-border)] bg-[var(--ctp-input-bg)] text-xs font-timer text-[var(--ctp-text)] focus:outline-none focus:ring-2 focus:ring-blue-500"
-                    placeholder="SUNDAY-MAIN"
+                    placeholder="CTP-XXXXXX"
                   />
                   <button
                     type="submit"
